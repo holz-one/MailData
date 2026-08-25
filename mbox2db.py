@@ -1,3 +1,17 @@
+#!/usr/bin/env uv run
+# /// script
+# requires-python = ">=3.12"
+# dependencies = [
+#     "bs4>=0.0.2",
+#     "datetime>=5.5",
+#     "mailbox>=0.4",
+#     "pandas>=2.2.3",
+#     "pymysql>=1.1.1",
+#     "sqlalchemy>=2.0.40",
+# ]
+# ///
+
+
 import mailbox
 import csv
 from bs4 import BeautifulSoup, MarkupResemblesLocatorWarning
