@@ -2,174 +2,152 @@
 # /// script
 # requires-python = ">=3.12"
 # dependencies = [
-#     "bs4>=0.0.2",
-#     "datetime>=5.5",
-#     "mailbox>=0.4",
+#     "beautifulsoup4>=4.12.0",
+#     "duckdb>=1.0.0",
 #     "pandas>=2.2.3",
-#     "pymysql>=1.1.1",
-#     "sqlalchemy>=2.0.40",
 # ]
 # ///
 
-
+import glob
 import mailbox
-import csv
-from bs4 import BeautifulSoup, MarkupResemblesLocatorWarning
-import warnings
-import pandas as pd
-from sqlalchemy import create_engine, types
-from pathlib import Path
-from datetime import datetime
-import re
 import os
-import quopri
+import re
+import warnings
+from datetime import datetime
+from pathlib import Path
+
+from bs4 import BeautifulSoup, MarkupResemblesLocatorWarning
+import duckdb
+import pandas as pd
 
 warnings.filterwarnings("ignore", category=MarkupResemblesLocatorWarning)
 
-# MySQL connection settings
-user='root'
-passwd='armbian'
-host='localhost'
-dbname='mailbox'
+DB_FILE = "emails.duckdb"
 
-def clean_html(html):
-    """
-     remove any html in mail msg
-    """
+# Fixed BTC regex: P2PKH (1...), P2SH (3...), and Bech32/Bech32m (bc1...)
+BTC_REGEX = r"\b(1[a-km-zA-HJ-NP-Z1-9]{25,34}|3[a-km-zA-HJ-NP-Z1-9]{25,34}|bc1[a-z0-9]{38,59})\b"
+
+
+def clean_html(html: str) -> str:
     soup = BeautifulSoup(html, "html.parser")
-    return clean_blank_lines(soup.get_text())
+    return "\n".join(line.strip() for line in soup.get_text().splitlines() if line.strip())
 
-def clean_blank_lines(txt):
-    return "\n".join(line.strip() for line in txt.splitlines() if line.strip())
 
-def strip_replies(text):
-  lines = text.split("\n")
-  lines = [l for l in lines if len(l) > 0]
-  lines = [line for line in lines if line[0] != ">"]
-  return "\n".join(lines)
+def strip_replies(text: str) -> str:
+    lines = [l for l in text.split("\n") if len(l) > 0 and not l.startswith(">")]
+    return "\n".join(lines)
 
-def clean_body(msg):
-    # get msg body
+
+def clean_body(msg: mailbox.Message) -> str:
     if msg.is_multipart():
-        body = []
+        body_parts = []
         for part in msg.walk():
             if part.get_content_type() == "text/plain":
-                pl = part.get_payload(decode=True).decode(errors='ignore')
-                body.append(pl)
-        body = "\n".join(body)
+                pl = part.get_payload(decode=True)
+                if pl:
+                    body_parts.append(pl.decode(errors="ignore"))
+        body = "\n".join(body_parts)
     else:
-        body = msg.get_payload(decode=True).decode(errors='ignore')
-    body = strip_replies(body)
-    return clean_html(body)
-
-def format_date(d):
-  """Converts a date string from 'Wed, 27 Dec 2023 20:00:34 -0500'
-  to 'YYYY-MM-DD-HH-MM' format.
-
-  Args:
-    d: The date string to convert.
-
-  Returns:
-    A string representing the date and time in 'YYYY-MM-DD HH:MM' format,
-    or d if the input string cannot be parsed.
-  """
-  
-  
-  clean=re.sub(r'\s*\([A-Za-z]{3,}\)$', '', d)
-  try:
-    # Parse the input date string
-    datetime_object = datetime.strptime(clean, '%a, %d %b %Y %H:%M:%S %z')
-
-    # Format the datetime object to the desired output format
-    output_string = datetime_object.strftime('%Y-%m-%d %H:%M')
-    return output_string
-  except ValueError:
-    return d
-
-def extract_email(text):
-  """
-  Extracts email addresses from a given string.
-
-  Args:
-    text: The input string to search for emails.
-
-  Returns:
-    A list of email addresses found in the string.
-  """
-  if text is None:
-     return ['unknown@email_address.uea']
-  email_pattern = r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"
-  emails = re.findall(email_pattern, text)
-  
-  return emails
-
-def clean_up_string(encoded_string):
-  """
-  Cleans up a string with MIME Quoted-Printable encoding and removes the
-  =?charset?encoding?encoded-text?= wrappers.
-
-  Args:
-    encoded_string: The encoded string to clean.
-
-  Returns:
-    The decoded and cleaned string.
-  """
-  cleaned_parts = []
-  parts = re.findall(r'=\?([^?]+)\?([QqBb])\?([^?]*)\?=', encoded_string)
-
-  if not parts:
-    # If no MIME encoded words are found, try a simple Quoted-Printable decode
-    try:
-      decoded_bytes = quopri.decodestring(encoded_string)
-      return decoded_bytes.decode('utf-8', errors='ignore').strip()
-    except Exception:
-      return encoded_string.strip()
-
-  for charset, encoding, encoded_text in parts:
-    try:
-      decoded_bytes = quopri.decodestring(encoded_text.replace('_', ' ')) # Undo space encoding
-      decoded_text = decoded_bytes.decode(charset.lower(), errors='ignore')
-      cleaned_parts.append(decoded_text)
-    except Exception as e:
-      print(f"Error decoding part (charset={charset}, encoding={encoding}): {e}")
-      # If decoding fails, keep the original encoded part
-      cleaned_parts.append(f"=?{charset}?{encoding}?{encoded_text}?=")
-
-  return " ".join(cleaned_parts).strip()
+        pl = msg.get_payload(decode=True)
+        body = pl.decode(errors="ignore") if pl else ""
+    return clean_html(strip_replies(body))
 
 
-# ===========================================================
-mbox_dir=input("Enter mbox: ")
-print("this will import the following mbox into MySQL: " + mbox_dir)
-mbox= mailbox.mbox(mbox_dir + '/mbox')
-
-csv_file = open(mbox_dir + '.csv', 'w', newline='', encoding='utf-8')
-csv_writer = csv.writer(csv_file)
-csv_writer.writerow([
-    'Date', 'To', 'From', 'Subject', 'Body'
-])
-
-# need to do some clean up
-
-for msg in mbox:
-
-    subject = clean_up_string(msg['subject'])
-    sender = extract_email(msg['from'])
-    recipient = extract_email(msg['to'])
-    dtime = format_date(msg['date'])
-
-    body = "To: " + ", ".join(recipient) + "\nFrom: " + ", ".join(sender) + "\n=========================================\n" + clean_body(msg)
-
-    csv_writer.writerow([
-        dtime, recipient[0], sender[0], subject, body
-    ])
-
-csv_file.close()
+def extract_emails(text: str | None) -> list[str]:
+    if not text:
+        return ["unknown@email_address.uea"]
+    return re.findall(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", text) or ["unknown@email_address.uea"]
 
 
+def extract_btc_wallets(text: str) -> list[str]:
+    matches = re.findall(BTC_REGEX, text)
+    # Filter out empty tuples or matches if regex returns groups
+    return list(set(m[0] if isinstance(m, tuple) else m for m in matches if m))
 
-engine = create_engine('mysql+pymysql://' + user + ':' + passwd + '@' + host + '/' + dbname) 
 
-df = pd.read_csv(mbox_dir + ".csv",sep=',',quotechar='\"',encoding='utf8') 
-df.to_sql(Path(mbox_dir).stem,con=engine,index=False,if_exists='append') 
-os.remove(mbox_dir + ".csv")
+def init_db(con: duckdb.DuckDBPyConnection):
+    """Initializes schema ready for future AI classification."""
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS emails (
+            id VARCHAR PRIMARY KEY,
+            mbox_source VARCHAR,
+            date VARCHAR,
+            sender VARCHAR,
+            recipient VARCHAR,
+            subject VARCHAR,
+            body VARCHAR,
+            btc_wallets VARCHAR[],
+            category VARCHAR,      -- AI Label: marketing, scam, purchase, sales, social
+            ai_processed BOOLEAN DEFAULT FALSE
+        );
+    """)
+
+
+def resolve_mbox_target(path_str: str) -> Path | None:
+    path = Path(path_str)
+    if path.is_file():
+        return path
+    elif path.is_dir():
+        inner_mbox = path / "mbox"
+        if inner_mbox.is_file():
+            return inner_mbox
+    return None
+
+
+def process_mbox_folder(mail_dir: str = "./mail") -> None:
+    con = duckdb.connect(DB_FILE)
+    init_db(con)
+
+    raw_paths = glob.glob(f"{mail_dir}/**/*.mbox", recursive=True) + glob.glob(f"{mail_dir}/*.mbox")
+    
+    if not raw_paths:
+        print(f"No .mbox targets found in {mail_dir}")
+        return
+
+    valid_targets = set()
+    for p in raw_paths:
+        target = resolve_mbox_target(p)
+        if target:
+            valid_targets.add(target)
+
+    for mbox_file in valid_targets:
+        print(f"Processing: {mbox_file}")
+        mbox = mailbox.mbox(str(mbox_file))
+        records = []
+
+        for idx, msg in enumerate(mbox):
+            sender = extract_emails(msg.get("from"))[0]
+            recipient = extract_emails(msg.get("to"))[0]
+            subject = str(msg.get("subject", ""))
+            body = clean_body(msg)
+            
+            wallets = extract_btc_wallets(f"{subject}\n{body}")
+            
+            # Derive source name cleanly (handles path structure gracefully)
+            rel_path = mbox_file.relative_to(Path(mail_dir))
+            source_name = str(rel_path.parent if rel_path.name == "mbox" else rel_path)
+            email_id = f"{source_name}_{idx}".replace("/", "_").replace("\\", "_")
+
+            records.append({
+                "id": email_id,
+                "mbox_source": source_name,
+                "date": str(msg.get("date", "")),
+                "sender": sender,
+                "recipient": recipient,
+                "subject": subject,
+                "body": body,
+                "btc_wallets": wallets,
+                "category": None,
+                "ai_processed": False,
+            })
+
+        if records:
+            df = pd.DataFrame(records)
+            con.execute("INSERT OR IGNORE INTO emails SELECT * FROM df")
+            print(f"Successfully imported {len(records)} messages from {source_name}")
+
+    con.close()
+
+
+if __name__ == "__main__":
+    process_mbox_folder()

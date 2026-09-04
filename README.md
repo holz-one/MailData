@@ -1,11 +1,11 @@
-# mbox2db: Importing Mbox Data to MySQL
+# mbox2db: Importing Mbox Data to DuckDB
 
-This Python script facilitates the import of email data from an mbox file into a MySQL database table using the pandas library.
+This Python script facilitates the import of email data from an mbox file into a DuckDB database table using the pandas library.
 
 **Key Features:**
 
-* **Mbox to MySQL Import:** Parses and imports email content from standard mbox format files.
-* **Append Functionality:** If the specified MySQL table already exists, the script appends the new email data to it, preserving existing records.
+* **Mbox to DuckDB Import:** Parses and imports email content from standard mbox format files.
+* **Append Functionality:** If the specified DuckDB table already exists, the script appends the new email data to it, preserving existing records.
 
 ## Motivation
 
@@ -21,8 +21,7 @@ A particular area of interest lies in identifying potential connections between 
 
 * $ uv run ./mbox2db.py
 
-you will be promped for the location of the [table].mbox folder, it will parse the mbox file inside
-
+This will scan all the *.mbox folders in the ./mail directory
 
 ## License
 

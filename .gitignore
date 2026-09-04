@@ -1,18 +1,6 @@
-# Python-generated files
-__pycache__/
-*.py[oc]
-build/
-dist/
-wheels/
-*.egg-info
+.git
+.vscode
+__pycache__
+*.duckdb
 
-# Virtual environments
-.venv
-
-# mailboxes
-*.mbox/
-icloud/*.mbox/
-icloud/
-
-# random
-test.py
+mail/*
