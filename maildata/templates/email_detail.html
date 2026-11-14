@@ -1,0 +1,507 @@
+{% extends "base.html" %}
+
+{% block title %}{{ email.subject or 'Email Details' }} &bull; MailData{% endblock %}
+
+{% block content %}
+<div class="space-y-6 max-w-5xl mx-auto">
+  <!-- Back Button & Actions -->
+  <div class="flex items-center justify-between">
+    <a href="javascript:history.back()" class="inline-flex items-center text-xs font-medium text-slate-400 hover:text-white transition">
+      <i class="fa-solid fa-arrow-left mr-1.5"></i> Back to List
+    </a>
+    <div class="flex items-center space-x-2">
+      <span class="font-mono text-xs text-slate-500">ID: {{ email.id }}</span>
+    </div>
+  </div>
+
+  <!-- Main Email Card -->
+  <div class="bg-slate-900/60 border border-slate-800 rounded-xl shadow-sm overflow-hidden">
+    <!-- Header Block -->
+    <div class="p-6 border-b border-slate-800 bg-slate-950/40">
+      <div class="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
+        <div>
+          <h1 class="text-xl font-bold text-white tracking-tight">
+            {{ email.subject or '(No subject)' }}
+          </h1>
+          <div class="mt-3 space-y-1.5 text-xs text-slate-300">
+            <div class="flex items-center flex-wrap gap-2">
+              <span class="w-16 font-mono text-slate-500 uppercase text-[11px]">From:</span>
+              <span class="font-semibold text-slate-100">{{ email.sender }}</span>
+              <button onclick="quickWhitelistSender('{{ email.sender }}')" 
+                      class="text-[10px] text-emerald-400 hover:text-emerald-300 bg-emerald-950/60 border border-emerald-500/30 px-2 py-0.5 rounded font-medium transition inline-flex items-center gap-1 shadow-xs" title="Whitelist sender or domain">
+                <i class="fa-solid fa-shield-halved text-[9px]"></i>
+                <span>Whitelist</span>
+              </button>
+            </div>
+            <div class="flex items-center">
+              <span class="w-16 font-mono text-slate-500 uppercase text-[11px]">To:</span>
+              <span class="text-slate-300">{{ email.recipient }}</span>
+            </div>
+            <div class="flex items-center">
+              <span class="w-16 font-mono text-slate-500 uppercase text-[11px]">Date:</span>
+              <span class="font-mono text-slate-400">{{ email.date }}</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="w-16 font-mono text-slate-500 uppercase text-[11px]">Source:</span>
+              <span class="font-mono text-indigo-400 truncate">{{ email.mbox_source }}</span>
+              <button type="button"
+                      onclick="openMboxModal(this)"
+                      data-id="{{ email.id }}"
+                      data-source="{{ email.mbox_source }}"
+                      data-date="{{ email.date }}"
+                      data-sender="{{ email.sender|e }}"
+                      data-subject="{{ (email.subject or '')|e }}"
+                      data-message-id="{{ email.message_id or '' }}"
+                      data-thread-id="{{ email.thread_id or '' }}"
+                      data-thread-depth="{{ email.thread_depth or 0 }}"
+                      title="View Mbox File Metadata"
+                      class="text-slate-400 hover:text-sky-300 transition p-1 rounded hover:bg-slate-800 group">
+                <i class="fa-solid fa-circle-info text-xs group-hover:scale-110 transition-transform"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Badges -->
+        <div class="flex flex-wrap gap-2">
+          {% if email.category %}
+            <span class="px-2.5 py-1 rounded-md text-xs font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+              {{ email.category }}
+            </span>
+          {% else %}
+            <span class="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-800 text-slate-400">
+              Unclassified
+            </span>
+          {% endif %}
+        </div>
+      </div>
+
+      <!-- Attachments Section -->
+      {% if attachments and attachments|length > 0 %}
+      <div class="mt-5 p-4 rounded-lg bg-slate-900 border border-slate-700 text-slate-200">
+        <div class="flex items-center justify-between mb-3">
+          <div class="flex items-center gap-2 font-semibold text-sm text-white">
+            <i class="fa-solid fa-paperclip text-sky-400"></i>
+            <span>Attachments & Media ({{ attachments|length }})</span>
+          </div>
+          <span class="text-xs text-slate-400">Extracted from original mbox</span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {% for att in attachments %}
+            <div class="bg-slate-950 border border-slate-800 p-3 rounded-lg flex flex-col justify-between hover:border-slate-700 transition">
+              <div class="flex items-start gap-2.5">
+                <div class="text-xl mt-0.5">
+                  {% if 'pdf' in att.content_type %}
+                    <i class="fa-solid fa-file-pdf text-rose-400"></i>
+                  {% elif 'image' in att.content_type %}
+                    <i class="fa-solid fa-file-image text-emerald-400"></i>
+                  {% elif 'text' in att.content_type or 'html' in att.content_type %}
+                    <i class="fa-solid fa-file-lines text-sky-400"></i>
+                  {% elif 'zip' in att.content_type or 'compressed' in att.content_type %}
+                    <i class="fa-solid fa-file-zipper text-amber-400"></i>
+                  {% else %}
+                    <i class="fa-solid fa-file text-slate-400"></i>
+                  {% endif %}
+                </div>
+                <div class="flex-1 min-w-0">
+                  <div class="font-medium text-xs text-white truncate" title="{{ att.filename }}">
+                    {{ att.filename }}
+                  </div>
+                  <div class="text-[11px] text-slate-400 mt-0.5 flex items-center gap-2">
+                    <span>{{ att.size_display }}</span>
+                    <span>&bull;</span>
+                    <span class="truncate">{{ att.content_type }}</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Action buttons -->
+              <div class="flex items-center gap-2 mt-3 pt-2 border-t border-slate-800/80">
+                <a href="{{ url_for('main.download_attachment', email_id=email.id, part_index=att.part_index, filename=att.filename) }}" 
+                   class="flex-1 text-center px-2 py-1 bg-slate-800 hover:bg-slate-700 text-white rounded text-[11px] font-medium transition flex items-center justify-center gap-1">
+                  <i class="fa-solid fa-download text-[10px]"></i>
+                  <span>Download</span>
+                </a>
+
+                {% if att.is_viewable %}
+                  <a href="{{ url_for('main.download_attachment', email_id=email.id, part_index=att.part_index, filename=att.filename, preview='1') }}" 
+                     target="_blank"
+                     class="px-2 py-1 bg-sky-950/60 hover:bg-sky-900 border border-sky-500/30 text-sky-300 rounded text-[11px] font-medium transition flex items-center gap-1">
+                    <i class="fa-solid fa-eye text-[10px]"></i>
+                    <span>Preview</span>
+                  </a>
+                {% endif %}
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
+      <!-- Crypto Wallets Detected Alert -->
+      {% if email.btc_wallets and email.btc_wallets|length > 0 %}
+      <div class="mt-5 p-4 rounded-lg bg-amber-950/40 border border-amber-500/50 text-amber-200">
+        <div class="flex items-start space-x-3">
+          <i class="fa-brands fa-bitcoin text-2xl text-amber-400 mt-0.5"></i>
+          <div class="flex-1">
+            <div class="font-semibold text-sm text-amber-300 flex items-center justify-between">
+              <span>Cryptocurrency Payment Address Detected</span>
+              <span class="text-xs bg-amber-500/20 px-2 py-0.5 rounded font-mono">{{ email.btc_wallets|length }} Address(es)</span>
+            </div>
+            <p class="text-xs text-amber-300/80 mt-1">
+              Verified through cryptographic checksum (Base58Check / Bech32 / EVM). Common in extortion and advance-fee fraud emails.
+            </p>
+            <div class="mt-3 space-y-2">
+              {% for wallet in email.btc_wallets %}
+              <div class="flex items-center justify-between bg-slate-900/90 border border-amber-500/30 px-3 py-1.5 rounded font-mono text-xs text-amber-100">
+                <span class="truncate mr-2">{{ wallet }}</span>
+                <button onclick="navigator.clipboard.writeText('{{ wallet }}'); alert('Copied wallet address to clipboard!');" 
+                        class="text-amber-400 hover:text-amber-300 text-[11px] font-sans shrink-0">
+                  <i class="fa-regular fa-copy mr-1"></i> Copy
+                </button>
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+      </div>
+      {% endif %}
+
+      <!-- Scam / Fraud AI Intelligence Alert -->
+      {% if email.is_suspicious %}
+      <div class="mt-5 p-4 rounded-lg bg-rose-950/40 border border-rose-500/50 text-rose-200 shadow-sm">
+        <div class="flex items-start space-x-3">
+          <i class="fa-solid fa-shield-virus text-2xl text-rose-400 mt-0.5"></i>
+          <div class="flex-1">
+            <div class="font-semibold text-sm text-rose-300 flex items-center justify-between">
+              <span class="flex items-center gap-1.5">
+                <span>Security Threat Detected:</span>
+                <span class="uppercase tracking-wider font-mono text-xs text-rose-200 bg-rose-900/60 px-2 py-0.5 rounded border border-rose-500/40">{{ email.scam_type or 'Fraud / Scam' }}</span>
+              </span>
+              {% if email.scam_confidence %}
+              <span class="text-xs bg-rose-500/20 px-2 py-0.5 rounded font-mono text-rose-300">
+                {{ (email.scam_confidence * 100)|round|int }}% Confidence
+              </span>
+              {% endif %}
+            </div>
+            <p class="text-xs text-rose-200/90 mt-1.5 font-medium">
+              {{ email.scam_analysis or 'This message has been flagged as suspicious by local Ollama AI intelligence.' }}
+            </p>
+            <div class="mt-3 pt-2.5 border-t border-rose-500/30 flex items-center justify-between">
+              <span class="text-[11px] text-rose-300">Is this a false positive?</span>
+              <button onclick="quickWhitelistSender('{{ email.sender }}')" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-sm">
+                <i class="fa-solid fa-shield-halved text-[10px]"></i>
+                <span>Whitelist Sender & Clear Alert</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+      {% endif %}
+    </div>
+
+    <!-- Body Block with Tab Switching -->
+    <div class="p-6">
+      <div class="flex items-center justify-between mb-3 border-b border-slate-800 pb-2">
+        <div class="flex items-center space-x-2">
+          {% if has_html %}
+          <button id="tabBtnHtml" onclick="switchViewTab('html')" 
+                  class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white transition flex items-center gap-1.5 shadow-sm">
+            <i class="fa-solid fa-code text-[11px]"></i>
+            <span>Formatted HTML</span>
+          </button>
+          <button id="tabBtnText" onclick="switchViewTab('text')" 
+                  class="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-white hover:bg-slate-800 transition flex items-center gap-1.5">
+            <i class="fa-solid fa-align-left text-[11px]"></i>
+            <span>Plain Text (Indexed)</span>
+          </button>
+          {% else %}
+          <div class="text-xs font-mono text-slate-400 uppercase flex items-center gap-1.5">
+            <i class="fa-solid fa-align-left text-[11px]"></i>
+            <span>Plain Text Message</span>
+          </div>
+          {% endif %}
+        </div>
+
+        {% if has_html %}
+        <div class="flex items-center gap-2">
+          <a href="{{ url_for('main.email_html_view', email_id=email.id) }}" target="_blank" 
+             class="text-xs text-indigo-400 hover:text-indigo-300 font-medium inline-flex items-center gap-1 bg-slate-900 border border-slate-800 px-2.5 py-1 rounded-md transition">
+            <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+            <span>Open HTML in New Window</span>
+          </a>
+        </div>
+        {% endif %}
+      </div>
+
+      <!-- HTML View Container -->
+      {% if has_html %}
+      <!-- Security & Privacy Guard Banners -->
+      {% if sec_meta and sec_meta.suspicious_links and sec_meta.suspicious_links|length > 0 %}
+      <div class="mb-4 p-4 rounded-xl bg-rose-950/40 border border-rose-500/40 text-rose-200 shadow-sm">
+        <div class="flex items-start gap-3">
+          <i class="fa-solid fa-triangle-exclamation text-rose-400 text-lg mt-0.5"></i>
+          <div class="flex-1 min-w-0">
+            <div class="font-semibold text-xs text-rose-300 uppercase tracking-wider flex items-center justify-between">
+              <span>Security Alert: Deceptive or High-Risk Hyperlinks Detected ({{ sec_meta.suspicious_links|length }})</span>
+              <span class="text-[10px] bg-rose-500/20 px-2 py-0.5 rounded font-mono">Protected by Link Gate</span>
+            </div>
+            <p class="text-xs text-rose-200/90 mt-1">
+              Links in this message exhibit deceptive anchor text mismatch, direct IP addresses, or known disposable phishing TLDs. All links are routed through the Link Gate.
+            </p>
+            <div class="mt-2.5 space-y-1.5 text-xs">
+              {% for item in sec_meta.suspicious_links %}
+              <div class="bg-slate-950/80 border border-rose-500/20 p-2.5 rounded-lg text-xs flex flex-col gap-1">
+                <div class="flex items-center gap-2">
+                  <span class="font-mono text-slate-400 text-[11px]">Destination:</span>
+                  <span class="font-mono text-rose-300 truncate text-[11px]">{{ item.url }}</span>
+                </div>
+                {% if item.anchor_text %}
+                <div class="flex items-center gap-2 text-[11px]">
+                  <span class="font-mono text-slate-500">Visible Text:</span>
+                  <span class="font-mono text-amber-300">{{ item.anchor_text }}</span>
+                </div>
+                {% endif %}
+                <div class="text-[11px] text-rose-300/80">
+                  <i class="fa-solid fa-shield-xmark mr-1"></i>{{ item.warnings|join(' • ') }}
+                </div>
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+      </div>
+      {% endif %}
+
+      {% if sec_meta and sec_meta.has_remote_images %}
+      <div id="remoteImagesBanner" class="mb-3 px-3.5 py-2.5 bg-slate-900 border border-indigo-500/30 rounded-lg flex items-center justify-between text-xs text-slate-300 shadow-sm">
+        <div class="flex items-center gap-2.5">
+          <i class="fa-solid fa-shield-halved text-indigo-400 text-sm"></i>
+          <div>
+            <span class="font-medium text-white">Privacy Guard Active:</span>
+            <span class="text-slate-300 ml-1"><strong>{{ sec_meta.remote_images_count }}</strong> remote tracking image(s) blocked to protect your IP address and email reading activity.</span>
+          </div>
+        </div>
+        <button id="btnLoadRemoteImages" onclick="toggleRemoteImages()" 
+                class="px-3 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded-md text-xs font-semibold transition flex items-center gap-1.5 shadow-xs">
+          <i class="fa-regular fa-image text-[11px]"></i>
+          <span>Load Remote Images</span>
+        </button>
+      </div>
+      {% endif %}
+
+      <div id="viewHtmlContainer" class="bg-white rounded-lg border border-slate-700 overflow-hidden shadow-inner">
+        <iframe id="emailHtmlIframe"
+                src="{{ url_for('main.email_html_view', email_id=email.id) }}" 
+                sandbox="allow-popups" 
+                class="w-full h-[650px] border-0 bg-white" 
+                title="HTML Email View">
+        </iframe>
+      </div>
+      {% endif %}
+
+      <!-- Plain Text View Container -->
+      <div id="viewTextContainer" class="bg-slate-950 p-5 rounded-lg border border-slate-800 font-mono text-xs text-slate-300 whitespace-pre-wrap leading-relaxed overflow-x-auto selection:bg-indigo-500 selection:text-white {% if has_html %}hidden{% endif %}">
+{% if email.clean_body %}{{ email.clean_body }}{% else %}{{ email.body }}{% endif %}
+
+{% if email.clean_body and email.body and email.body != email.clean_body %}
+        <details class="mt-5 pt-4 border-t border-slate-800/80 group">
+          <summary class="cursor-pointer text-xs text-indigo-400 hover:text-indigo-300 font-sans font-medium flex items-center justify-between select-none bg-slate-900/60 p-2.5 rounded-lg border border-slate-800">
+            <span class="flex items-center gap-2">
+              <i class="fa-solid fa-clock-rotate-left"></i>
+              <span>Show Quoted / Repeated Thread History</span>
+              <span class="text-[11px] font-mono text-slate-400">({{ email.body|length - email.clean_body|length }} chars collapsed)</span>
+            </span>
+            <i class="fa-solid fa-chevron-down text-[10px] text-slate-400 group-open:rotate-180 transition-transform"></i>
+          </summary>
+          <div class="mt-3 p-4 rounded-lg bg-slate-900/90 border border-slate-800 text-slate-400 font-mono text-[11px] whitespace-pre-wrap leading-relaxed">
+{{ email.body }}
+          </div>
+        </details>
+{% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Conversation Thread Timeline -->
+  {% if thread_messages and thread_messages|length > 1 %}
+  <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 shadow-sm">
+    <div class="flex items-center justify-between mb-4 pb-3 border-b border-slate-800">
+      <div class="flex items-center gap-2">
+        <i class="fa-solid fa-comments text-indigo-400"></i>
+        <h2 class="font-bold text-sm text-white">Conversation Thread ({{ thread_messages|length }} messages in chain)</h2>
+      </div>
+      {% if email.thread_id %}
+      <span class="text-[11px] font-mono text-slate-500">Thread: {{ email.thread_id }}</span>
+      {% endif %}
+    </div>
+
+    <!-- AI Thread Insights & Summary Card -->
+    {% if thread_summary %}
+    <div class="mb-5 p-4 rounded-xl bg-indigo-950/40 border border-indigo-500/30 text-indigo-200 shadow-sm">
+      <div class="flex items-center justify-between mb-2">
+        <div class="font-semibold text-xs text-indigo-300 uppercase tracking-wider flex items-center gap-2">
+          <i class="fa-solid fa-wand-magic-sparkles text-indigo-400"></i>
+          <span>AI Conversation Insights & Summary</span>
+        </div>
+        <span class="text-[10px] px-2 py-0.5 rounded font-mono bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 uppercase">{{ thread_summary.sentiment or 'informational' }}</span>
+      </div>
+      <p class="text-xs text-slate-200 leading-relaxed">{{ thread_summary.summary }}</p>
+      {% if thread_summary.key_insights %}
+      <div class="mt-2 text-xs text-slate-300">
+        <strong class="text-indigo-300 font-medium">Key Takeaway:</strong> {{ thread_summary.key_insights }}
+      </div>
+      {% endif %}
+      {% if thread_summary.action_items and thread_summary.action_items|length > 0 %}
+      <div class="mt-2.5 pt-2 border-t border-indigo-500/20">
+        <span class="text-[11px] font-semibold text-indigo-300 block mb-1">Action Items:</span>
+        <ul class="list-disc list-inside space-y-1 text-xs text-slate-300">
+          {% for item in thread_summary.action_items %}
+          <li>{{ item }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    <div class="space-y-3">
+      {% for tmsg in thread_messages %}
+      <div class="flex items-start gap-3 p-3 rounded-lg transition {% if tmsg.id == email.id %}bg-indigo-950/40 border border-indigo-500/50 shadow-sm{% else %}bg-slate-950/60 border border-slate-800/80 hover:border-slate-700{% endif %}"
+           style="margin-left: {{ [tmsg.thread_depth * 16, 64]|min }}px;">
+        <div class="mt-1 shrink-0">
+          {% if tmsg.id == email.id %}
+            <i class="fa-solid fa-circle-dot text-indigo-400 text-xs"></i>
+          {% elif tmsg.thread_depth > 0 %}
+            <i class="fa-solid fa-reply text-slate-500 text-xs"></i>
+          {% else %}
+            <i class="fa-solid fa-envelope text-slate-400 text-xs"></i>
+          {% endif %}
+        </div>
+        <div class="flex-1 min-w-0">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 truncate">
+              <span class="font-semibold text-xs text-white truncate">{{ tmsg.sender }}</span>
+              {% if tmsg.id == email.id %}
+                <span class="text-[10px] bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 px-1.5 py-0.5 rounded font-medium">Viewing</span>
+              {% endif %}
+              {% if tmsg.is_suspicious %}
+                <span class="text-[10px] bg-rose-500/20 text-rose-300 border border-rose-500/30 px-1.5 py-0.5 rounded font-medium">Suspicious</span>
+              {% endif %}
+            </div>
+            <span class="font-mono text-[11px] text-slate-400 shrink-0">{{ tmsg.date }}</span>
+          </div>
+          <div class="text-xs text-slate-300 mt-1 truncate">
+            {% if tmsg.id != email.id %}
+              <a href="{{ url_for('main.email_detail', email_id=tmsg.id) }}" class="text-indigo-400 hover:text-indigo-300 font-medium hover:underline">
+                {{ tmsg.subject or '(No subject)' }}
+              </a>
+            {% else %}
+              <span class="font-medium text-slate-200">{{ tmsg.subject or '(No subject)' }}</span>
+            {% endif %}
+          </div>
+          <p class="text-xs text-slate-400 mt-1 line-clamp-2">
+            {{ tmsg.display_body[:200] }}
+          </p>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+<script>
+function switchViewTab(tab) {
+  const htmlContainer = document.getElementById('viewHtmlContainer');
+  const textContainer = document.getElementById('viewTextContainer');
+  const btnHtml = document.getElementById('tabBtnHtml');
+  const btnText = document.getElementById('tabBtnText');
+
+  if (tab === 'html') {
+    if (htmlContainer) htmlContainer.classList.remove('hidden');
+    if (textContainer) textContainer.classList.add('hidden');
+    if (btnHtml) {
+      btnHtml.className = "px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white transition flex items-center gap-1.5 shadow-sm";
+    }
+    if (btnText) {
+      btnText.className = "px-3 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-white hover:bg-slate-800 transition flex items-center gap-1.5";
+    }
+  } else {
+    if (htmlContainer) htmlContainer.classList.add('hidden');
+    if (textContainer) textContainer.classList.remove('hidden');
+    if (btnHtml) {
+      btnHtml.className = "px-3 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-white hover:bg-slate-800 transition flex items-center gap-1.5";
+    }
+    if (btnText) {
+      btnText.className = "px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white transition flex items-center gap-1.5 shadow-sm";
+    }
+  }
+}
+
+async function quickWhitelistSender(senderStr) {
+  let emailAddr = senderStr || "";
+  const match = senderStr.match(/<([^>]+)>/);
+  if (match) emailAddr = match[1];
+  emailAddr = emailAddr.trim().toLowerCase();
+
+  const domain = emailAddr.includes("@") ? emailAddr.split("@")[1] : emailAddr;
+  const choice = prompt(
+    `Whitelist this sender?\n\n1 = Whitelist domain (*@${domain})\n2 = Whitelist exact email (${emailAddr})\n\nType 1 or 2 (or cancel):`,
+    "1"
+  );
+  if (!choice) return;
+
+  let pattern = emailAddr;
+  let type = "email";
+  if (choice.trim() === "1") {
+    pattern = `*@${domain}`;
+    type = "domain";
+  }
+
+  const category = prompt("Assign category (work, personal, subscriptions, receipts, newsletters):", "work") || "work";
+  const notes = prompt("Rule notes / description (optional):", `Sender ${emailAddr}`) || "";
+
+  try {
+    const res = await fetch("{{ url_for('main.api_add_whitelist') }}", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pattern, type, category, notes, apply: 1 })
+    });
+    const data = await res.json();
+    if (data.success) {
+      alert(`Whitelisted '${pattern}'!\n${data.apply_result ? data.apply_result.unflagged_count : 0} matching emails cleared.`);
+      window.location.reload();
+    } else {
+      alert("Error: " + (data.error || "Failed to whitelist"));
+    }
+  } catch (err) {
+    alert("Request error: " + err);
+  }
+}
+
+let remoteImagesAllowed = false;
+function toggleRemoteImages() {
+  const iframe = document.getElementById('emailHtmlIframe');
+  const btn = document.getElementById('btnLoadRemoteImages');
+  if (!iframe) return;
+
+  remoteImagesAllowed = !remoteImagesAllowed;
+  const baseUrl = "{{ url_for('main.email_html_view', email_id=email.id) }}";
+  if (remoteImagesAllowed) {
+    iframe.src = baseUrl + "?show_remote_images=1";
+    if (btn) {
+      btn.innerHTML = `<i class="fa-solid fa-eye-slash text-[11px]"></i><span>Hide Remote Images</span>`;
+      btn.className = "px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-md text-xs font-semibold transition flex items-center gap-1.5 shadow-xs border border-slate-700";
+    }
+  } else {
+    iframe.src = baseUrl;
+    if (btn) {
+      btn.innerHTML = `<i class="fa-regular fa-image text-[11px]"></i><span>Load Remote Images</span>`;
+      btn.className = "px-3 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded-md text-xs font-semibold transition flex items-center gap-1.5 shadow-xs";
+    }
+  }
+}
+</script>
+{% endblock %}

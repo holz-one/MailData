@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+
+{% block title %}MailData &bull; High-Performance Email Intelligence{% endblock %}
+
+{% block container_class %}max-w-6xl{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  <!-- Hero Image with Platform Intelligence Data -->
+  <div class="relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/60 shadow-2xl shadow-indigo-950/20">
+    <img src="{{ url_for('static', filename='maildata.jpg') }}" 
+         alt="MailData - Local AI Email Archiving & Inspection" 
+         class="w-full h-auto object-cover rounded-xl transition duration-300">
+  </div>
+
+  <!-- Quick Navigation / Overview Badges -->
+  <div class="flex flex-wrap items-center justify-center gap-3 pt-2">
+    <a href="{{ url_for('main.dashboard') }}" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-xl shadow transition flex items-center gap-2">
+      <i class="fa-solid fa-chart-pie"></i>
+      <span>Open Dashboard</span>
+    </a>
+    <a href="{{ url_for('main.mailboxes') }}" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-800 text-xs font-semibold rounded-xl shadow transition flex items-center gap-2">
+      <i class="fa-solid fa-box-archive text-indigo-400"></i>
+      <span>Mailboxes</span>
+    </a>
+    <a href="{{ url_for('main.emails') }}" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-800 text-xs font-semibold rounded-xl shadow transition flex items-center gap-2">
+      <i class="fa-solid fa-inbox text-slate-400"></i>
+      <span>Browse Emails</span>
+    </a>
+    <a href="{{ url_for('main.intelligence_threads') }}" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-indigo-300 border border-indigo-900/40 text-xs font-semibold rounded-xl shadow transition flex items-center gap-2">
+      <i class="fa-solid fa-comments text-indigo-400"></i>
+      <span>AI Threads</span>
+    </a>
+    <a href="{{ url_for('main.intelligence_threats') }}" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-rose-300 border border-rose-900/40 text-xs font-semibold rounded-xl shadow transition flex items-center gap-2">
+      <i class="fa-solid fa-shield-virus text-rose-400"></i>
+      <span>Threat Hunting</span>
+    </a>
+    <a href="{{ url_for('search.search_page') }}" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-900/40 text-xs font-semibold rounded-xl shadow transition flex items-center gap-2">
+      <i class="fa-solid fa-magnifying-glass text-amber-400"></i>
+      <span>Semantic Search</span>
+    </a>
+  </div>
+
+  <!-- Metadata Footnote matching README -->
+  <div class="text-center text-xs text-slate-500 pt-3 border-t border-slate-800/60 flex flex-wrap items-center justify-center gap-4">
+    <span><strong>Author:</strong> A. K. Holz (<a href="mailto:salamcast@gmail.com" class="text-indigo-400 hover:underline">salamcast@gmail.com</a>)</span>
+    <span>&bull;</span>
+    <span><strong>License:</strong> BSD 3-Clause</span>
+    <span>&bull;</span>
+    <span><strong>Database Engine:</strong> DuckDB (<span class="font-mono text-slate-400">databases/emails.duckdb</span>)</span>
+  </div>
+</div>
+{% endblock %}

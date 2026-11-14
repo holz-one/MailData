@@ -1,0 +1,202 @@
+"""
+MailData Unified CLI Entry Point
+================================
+Author: A. K. Holz <salamcast@gmail.com>
+License: BSD-3-Clause
+"""
+
+import argparse
+import sys
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="maildata",
+        description="MailData: High-performance email intelligence, conversation threading, vector search, and archival platform built on DuckDB."
+    )
+    subparsers = parser.add_subparsers(dest="command", help="Available subcommands")
+
+    # 1. Web subcommand
+    web_parser = subparsers.add_parser("web", help="Start the MailData web dashboard interface")
+    web_parser.add_argument("--host", default=None, help="Host address to bind to")
+    web_parser.add_argument("--port", type=int, default=None, help="Port to bind to")
+    web_parser.add_argument("--debug", action="store_true", help="Enable Flask debug mode")
+
+    # 2. Stats subcommand
+    subparsers.add_parser("stats", help="Display DuckDB database metrics and category breakdown")
+
+    # 3. AI Rescan subcommand
+    ai_parser = subparsers.add_parser("ai-rescan", help="Rescan emails with local Gemma 2 9B Ollama model")
+    ai_parser.add_argument("--mode", choices=["unprocessed", "suspicious", "all"], default="unprocessed")
+    ai_parser.add_argument("--limit", type=int, default=100, help="Maximum emails to rescan")
+    ai_parser.add_argument("--model", default="gemma2:9b", help="Ollama model identifier")
+
+    # 4. Postgres subcommand
+    pg_parser = subparsers.add_parser("postgres", help="Ingest mbox files into PostgreSQL")
+    pg_parser.add_argument("-m", "--mbox", help="Path to single mbox file")
+    pg_parser.add_argument("-d", "--dir", default="./MailBoxData", help="Path to mbox directory")
+    pg_parser.add_argument("--url", help="PostgreSQL connection string")
+
+    # 5. Archive subcommand
+    arch_parser = subparsers.add_parser("archive", help="Smart archival: priority Spam -> Sent -> Oldest Inbox to single-mbox with AI scan & server purge")
+    arch_parser.add_argument("--account", help="Account ID to archive (default: all configured)")
+    arch_parser.add_argument("--limit", type=int, default=50, help="Max emails to archive per folder")
+    arch_parser.add_argument("--model", default="gemma2:9b", help="AI model for classification")
+    arch_parser.add_argument("--dry-run", action="store_true", help="Simulate without modifying server or writing files")
+    arch_parser.add_argument("--no-delete", action="store_true", help="Do not delete archived emails from mail server")
+
+    # 6. OAuth subcommand
+    oauth_parser = subparsers.add_parser("oauth", help="Authorize Microsoft account (Hotmail/Outlook) via OAuth 2.0 Device Flow")
+    oauth_parser.add_argument("--account", help="Account ID to authorize (default: first Microsoft account found)")
+
+    args = parser.parse_args()
+
+    if args.command == "web" or args.command is None:
+        # Default to web interface if no arguments or 'web' specified
+        from maildata import create_app
+        from maildata.config import FLASK_HOST, FLASK_PORT, FLASK_DEBUG
+
+        host = args.host if getattr(args, "host", None) else FLASK_HOST
+        port = args.port if getattr(args, "port", None) else FLASK_PORT
+        debug = args.debug if getattr(args, "debug", False) else FLASK_DEBUG
+
+        app = create_app()
+        print("=" * 60)
+        print("  MailData • DuckDB Vector Search & Archival Intelligence")
+        print(f"  Web Interface running at: http://{host}:{port}")
+        print("=" * 60)
+        app.run(host=host, port=port, debug=debug)
+
+    elif args.command == "stats":
+        from maildata.db import get_stats, get_email_status_counts, get_category_groups
+        stats = get_stats()
+        status_counts = get_email_status_counts()
+        cats = get_category_groups()
+
+        print("=" * 60)
+        print("  MailData System Statistics")
+        print("=" * 60)
+        print(f"Total Emails:        {stats['total_emails']:,}")
+        print(f"Archived:            {status_counts['archived']:,}")
+        print(f"Active / Unarchived: {status_counts['unarchived']:,}")
+        print(f"Suspicious Threats:  {status_counts['suspicious']:,}")
+        print(f"Crypto Wallets:      {stats['wallets_count']:,}")
+        print(f"Vector Embeddings:   {stats['embeddings_count']:,}")
+        print("\nCategory Breakdown:")
+        for c in cats[:10]:
+            print(f"  - {c['label']:<28} {c['count']:>6,} ({c['percentage']:>4.1f}%)")
+
+    elif args.command == "ai-rescan":
+        from maildata.scam_detector import rescan_emails_with_ai
+
+        def progress(proc, tot, msg):
+            print(f"\r[{proc}/{tot}] {msg[:60]:<60}", end="", flush=True)
+
+        print(f"Rescanning up to {args.limit} emails (mode: {args.mode}) using {args.model}...")
+        result = rescan_emails_with_ai(
+            mode=args.mode,
+            limit=args.limit,
+            model=args.model,
+            progress_callback=progress
+        )
+        print(f"\n{result.get('message', 'Complete.')}")
+
+    elif args.command == "postgres":
+        import mbox2postgres
+        sys.argv = ["mbox2postgres.py"]
+        if args.mbox:
+            sys.argv.extend(["--mbox", args.mbox])
+        if args.dir:
+            sys.argv.extend(["--dir", args.dir])
+        if args.url:
+            sys.argv.extend(["--url", args.url])
+        mbox2postgres.main()
+
+    elif args.command == "archive":
+        from maildata.config import get_configured_accounts
+        from maildata.archiver import run_smart_archival
+
+        accounts = get_configured_accounts()
+        if not accounts:
+            print("No configured email accounts found. Please add credentials in .env or via web interface.")
+            return
+
+        target_accs = [a for a in accounts if a.get("id") == args.account] if args.account else accounts
+        if not target_accs:
+            print(f"Account '{args.account}' not found.")
+            return
+
+        def progress(proc, tot, msg):
+            print(f"\r[{proc}/{tot}] {msg[:65]:<65}", end="", flush=True)
+
+        for acc in target_accs:
+            print(f"\nArchiving account: {acc.get('name')} ({acc.get('username')})")
+            print("Priority: 1. Spam/Junk -> 2. Sent Messages -> 3. Oldest Inbox")
+            print("Target: Single-Mbox (MailBoxData) + Gemma 2 AI Scan + Server Purge\n")
+            res = run_smart_archival(
+                account=acc,
+                delete_from_server=not args.no_delete,
+                dry_run=args.dry_run,
+                max_emails_per_folder=args.limit,
+                model=args.model,
+                progress_callback=progress
+            )
+            print(f"\n{res.get('message')}")
+
+    elif args.command == "oauth":
+        import time
+        from maildata.config import get_configured_accounts
+        from maildata.oauth import initiate_microsoft_device_code, poll_microsoft_device_token, save_account_oauth_tokens
+
+        accounts = get_configured_accounts()
+        acc_id = args.account
+        if not acc_id:
+            ms_acc = next((a for a in accounts if a.get("provider") in ("hotmail", "outlook") or "hotmail" in a.get("username", "").lower() or "outlook" in a.get("username", "").lower()), None)
+            if not ms_acc:
+                print("No Microsoft/Hotmail account found in configuration.")
+                return
+            acc_id = ms_acc["id"]
+
+        acc = next((a for a in accounts if a.get("id") == acc_id), None)
+        if not acc:
+            print(f"Account '{acc_id}' not found.")
+            return
+
+        print("=" * 65)
+        print("  Microsoft Modern Authentication (OAuth 2.0 Device Flow)")
+        print(f"  Account: {acc.get('name')} ({acc.get('username')})")
+        print("=" * 65)
+        print("\nInitiating Microsoft Device Code Flow...")
+        try:
+            flow = initiate_microsoft_device_code()
+            print(f"\n1. Open your web browser to: \033[1;34m{flow['verification_uri']}\033[0m")
+            print(f"2. Enter the code:            \033[1;32m{flow['user_code']}\033[0m")
+            print(f"3. Sign in as '{acc.get('username')}' and grant permissions.\n")
+            print("Waiting for browser authorization...", end="", flush=True)
+
+            interval = flow.get("interval", 5)
+            device_code = flow["device_code"]
+            start_time = time.time()
+            expires_in = flow.get("expires_in", 900)
+
+            while time.time() - start_time < expires_in:
+                time.sleep(interval)
+                res = poll_microsoft_device_token(device_code)
+                status = res.get("status")
+                if status == "success":
+                    save_account_oauth_tokens(acc_id, res)
+                    print(f"\n\n\033[1;32m✓ Successfully authenticated via OAuth 2.0!\033[0m")
+                    print(f"Account '{acc.get('name')}' is now authorized and ready for live IMAP sync & archival.")
+                    break
+                elif status == "pending":
+                    print(".", end="", flush=True)
+                else:
+                    print(f"\n\n\033[1;31m✗ Authorization failed: {res.get('error')}\033[0m")
+                    break
+        except Exception as e:
+            print(f"\n\033[1;31m✗ Error during OAuth initiation: {e}\033[0m")
+            sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

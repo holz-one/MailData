@@ -1,0 +1,735 @@
+{% extends "base.html" %}
+
+{% block title %}Email Accounts &bull; MailData{% endblock %}
+
+{% block content %}
+<div class="space-y-8 max-w-6xl mx-auto">
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-4 border-b border-slate-800">
+    <div>
+      <h1 class="text-xl font-bold text-white flex items-center gap-2">
+        <i class="fa-solid fa-users-gear text-indigo-400"></i>
+        <span>Configured Email Accounts</span>
+      </h1>
+      <p class="text-xs text-slate-400 mt-1">
+        Manage IMAP synchronization, live folder message counts, smart mbox archival, and mail server cleanup
+      </p>
+    </div>
+    <div class="mt-4 sm:mt-0 flex items-center space-x-3">
+      <a href="{{ url_for('main.mailboxes') }}" class="inline-flex items-center px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 font-medium text-xs rounded-lg border border-indigo-500/30 transition shadow-sm">
+        <i class="fa-solid fa-box-archive mr-1.5"></i> View Mailboxes
+      </a>
+      <button onclick="runDeduplication()" class="inline-flex items-center px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 font-medium text-xs rounded-lg border border-amber-500/30 transition shadow-sm">
+        <i class="fa-solid fa-broom mr-1.5"></i> Deduplicate DB
+      </button>
+      <a href="#add-account" class="inline-flex items-center px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs rounded-lg transition shadow-sm">
+        <i class="fa-solid fa-plus mr-1.5"></i> Add Account
+      </a>
+    </div>
+  </div>
+
+  <!-- Connected Accounts List -->
+  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+    {% for acc in accounts %}
+    <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-5 shadow-sm flex flex-col justify-between" id="account-card-{{ acc.id }}">
+      <div>
+        <!-- Top bar with icon -->
+        <div class="flex items-start justify-between">
+          <div class="flex items-center space-x-3">
+            <span class="w-10 h-10 rounded-lg flex items-center justify-center text-lg 
+              {% if acc.provider == 'icloud' %}bg-sky-500/20 text-sky-400 border border-sky-500/30
+              {% elif acc.provider == 'gmail' %}bg-rose-500/20 text-rose-400 border border-rose-500/30
+              {% elif acc.provider == 'hotmail' %}bg-blue-500/20 text-blue-400 border border-blue-500/30
+              {% else %}bg-slate-800 text-slate-300 border border-slate-700{% endif %}">
+              {% if acc.provider == 'icloud' %}<i class="fa-brands fa-apple"></i>
+              {% elif acc.provider == 'gmail' %}<i class="fa-brands fa-google"></i>
+              {% elif acc.provider == 'hotmail' %}<i class="fa-brands fa-microsoft"></i>
+              {% else %}<i class="fa-solid fa-server"></i>{% endif %}
+            </span>
+            <div>
+              <h3 class="font-bold text-sm text-white">{{ acc.name }}</h3>
+              <p class="text-xs text-slate-400 font-mono">{{ acc.username }}</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5">
+            {% if acc.has_oauth %}
+            <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-950/70 text-emerald-400 border border-emerald-800 flex items-center gap-1" title="OAuth 2.0 Modern Authentication Active">
+              <i class="fa-solid fa-shield-check"></i> OAuth 2.0
+            </span>
+            {% elif acc.supports_oauth %}
+            <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-950/60 text-amber-400 border border-amber-800 flex items-center gap-1" title="Requires Modern Authentication">
+              <i class="fa-solid fa-triangle-exclamation"></i> Needs OAuth
+            </span>
+            {% endif %}
+            <span class="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
+              {{ acc.provider }}
+            </span>
+            <button onclick="deleteAccount('{{ acc.id }}', '{{ acc.name }}')" class="text-slate-500 hover:text-rose-400 transition p-1 text-xs" title="Remove Account">
+              <i class="fa-regular fa-trash-can"></i>
+            </button>
+          </div>
+        </div>
+
+        <!-- Connection Details -->
+        <div class="mt-4 pt-3 border-t border-slate-800/80 space-y-1.5 text-xs text-slate-400">
+          <div class="flex justify-between">
+            <span>Server:</span>
+            <span class="font-mono text-slate-300">{{ acc.host }}:{{ acc.port }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span>Security:</span>
+            <span class="text-emerald-400"><i class="fa-solid fa-lock mr-1"></i>SSL Enabled</span>
+          </div>
+        </div>
+
+        <!-- Live Server Folder Counts -->
+        <div class="mt-4 pt-3 border-t border-slate-800/80">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+              <i class="fa-solid fa-folder-tree text-indigo-400"></i> Server Folders
+            </span>
+            <button onclick="loadFolderCounts('{{ acc.id }}')" id="btn-refresh-folders-{{ acc.id }}" class="text-[11px] text-indigo-400 hover:text-indigo-300 flex items-center gap-1 transition">
+              <i class="fa-solid fa-arrows-rotate text-[10px]" id="spin-folders-{{ acc.id }}"></i> Check Counts
+            </button>
+          </div>
+          
+          <div id="folders-container-{{ acc.id }}" class="space-y-1 max-h-52 overflow-y-auto pr-1">
+            <div class="text-[11px] text-slate-500 italic py-1 font-mono">
+              <i class="fa-solid fa-spinner fa-spin mr-1"></i> Loading folder counts...
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Actions -->
+      <div class="mt-5 pt-3 border-t border-slate-800 space-y-2">
+        {% if acc.supports_oauth %}
+          {% if not acc.has_oauth %}
+          <button onclick="openOAuthModal('{{ acc.id }}', '{{ acc.name }}', '{{ acc.username }}')" class="w-full mb-1 py-1.5 px-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-semibold rounded-lg transition flex items-center justify-center gap-2 shadow-sm">
+            <i class="fa-brands fa-microsoft"></i> Authorize with Microsoft (OAuth 2.0)
+          </button>
+          {% else %}
+          <div class="flex items-center justify-between text-[11px] mb-1 px-2.5 py-1 rounded bg-emerald-950/40 border border-emerald-800/60 text-emerald-300">
+            <span class="flex items-center gap-1.5"><i class="fa-solid fa-circle-check text-emerald-400"></i> OAuth 2.0 Connected</span>
+            <button onclick="openOAuthModal('{{ acc.id }}', '{{ acc.name }}', '{{ acc.username }}')" class="text-[10px] text-slate-400 hover:text-white underline">Re-authorize</button>
+          </div>
+          {% endif %}
+        {% endif %}
+
+        <div class="grid grid-cols-2 gap-2">
+          <button onclick="testConnection('{{ acc.id }}')" class="py-2 px-3 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-lg border border-slate-700 transition flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-plug text-slate-400"></i> Test
+          </button>
+          <button onclick="openSmartArchiveModal('{{ acc.id }}')" class="py-2 px-3 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition flex items-center justify-center gap-1.5 shadow-sm">
+            <i class="fa-solid fa-box-archive text-indigo-200"></i> Archive & Purge
+          </button>
+        </div>
+        <div id="status-{{ acc.id }}" class="text-[11px] font-mono text-center min-h-[16px]"></div>
+      </div>
+    </div>
+    {% else %}
+    <div class="col-span-full bg-slate-900/40 border border-slate-800 rounded-xl p-8 text-center text-slate-500">
+      <i class="fa-solid fa-envelope-circle-check text-3xl mb-2 text-slate-600"></i>
+      <p class="text-sm">No email accounts configured yet. Add your iCloud, Gmail, or Hotmail credentials below.</p>
+    </div>
+    {% endfor %}
+  </div>
+
+  <!-- Smart Archival Modal -->
+  <div id="smart-archive-modal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-xl max-w-lg w-full p-6 shadow-2xl">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <h3 class="text-sm font-bold text-white flex items-center gap-2">
+          <i class="fa-solid fa-box-archive text-indigo-400"></i>
+          <span id="archive-modal-title">Smart Archival & Server Purge</span>
+        </h3>
+        <button onclick="closeSmartArchiveModal()" class="text-slate-400 hover:text-white">&times;</button>
+      </div>
+
+      <div class="mt-4 space-y-4 text-xs">
+        <div class="bg-indigo-950/30 border border-indigo-500/30 rounded-lg p-3 text-indigo-300">
+          <p class="font-semibold text-white mb-1.5 flex items-center gap-1.5">
+            <i class="fa-solid fa-list-ol text-indigo-400"></i>
+            <span>Strict Priority Archival Pipeline:</span>
+          </p>
+          <ol class="list-decimal list-inside space-y-1 text-[11px] text-slate-300 pl-1">
+            <li><span class="text-amber-300 font-semibold">Junk / Spam:</span> Priority 1 &mdash; Extortion, phishing & scam intelligence scan.</li>
+            <li><span class="text-rose-300 font-semibold">Deleted / Trash:</span> Priority 2 &mdash; Archive deleted items before purging.</li>
+            <li><span class="text-purple-300 font-semibold">Archive:</span> Priority 3 &mdash; Existing server archives into single-mbox tree.</li>
+            <li><span class="text-emerald-300 font-semibold">Oldest Inbox:</span> Priority 4 &mdash; Oldest emails first to reclaim server space.</li>
+            <li><span class="text-sky-300 font-semibold">Sent Messages:</span> Priority 5 &mdash; Outbound personal/work correspondence.</li>
+          </ol>
+          <p class="text-[10px] text-slate-400 mt-2 italic">* Other custom folders are only archived when selected below.</p>
+        </div>
+
+        <div class="space-y-3">
+          <!-- Folder Selection -->
+          <div>
+            <label class="block text-[11px] font-medium text-slate-400 mb-1">Target Folder(s)</label>
+            <select id="archive-folder-select" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
+              <option value="__priority__" selected>Auto: Default Priority Pipeline (Junk &rarr; Deleted &rarr; Archive &rarr; Inbox &rarr; Sent)</option>
+            </select>
+            <p class="text-[10px] text-slate-500 mt-1">Select "Auto" to run the strict 5-folder priority sequence, or pick a specific folder.</p>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-[11px] font-medium text-slate-400 mb-1">Max Emails Per Folder</label>
+              <select id="archive-max-emails" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
+                <option value="25">25 emails</option>
+                <option value="50" selected>50 emails</option>
+                <option value="100">100 emails</option>
+                <option value="200">200 emails</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-medium text-slate-400 mb-1">AI Classifier Model</label>
+              <select id="archive-ai-model" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
+                <option value="gemma2:9b" selected>Gemma 2 (9B) - Local</option>
+                <option value="qwen2.5:7b">Qwen 2.5 (7B) - Local</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="text-[11px] text-slate-400 bg-slate-950 p-2.5 rounded border border-slate-800">
+            <span class="text-slate-300 font-semibold">Format:</span> Saved as individual single-email <code>.mbox</code> files in <code>MailBoxData/[account]/YYYY/MM/DD/</code> with full vector embeddings and conversation threading.
+          </div>
+        </div>
+
+        <!-- Deletion & Safety Options -->
+        <div class="bg-slate-950 p-3.5 rounded-lg border border-slate-800 space-y-2">
+          <label class="flex items-center space-x-2.5 cursor-pointer">
+            <input type="checkbox" id="policy-delete-server" checked class="rounded bg-slate-900 border-rose-700 text-rose-600 focus:ring-0">
+            <span class="text-rose-300 font-medium">Remove from server mailbox after single-mbox archive (Purge & Expunge)</span>
+          </label>
+          <label class="flex items-center space-x-2.5 cursor-pointer">
+            <input type="checkbox" id="policy-dry-run" class="rounded bg-slate-900 border-slate-700 text-indigo-600 focus:ring-0">
+            <span class="text-amber-300">Dry Run Mode (Preview count only, don't write files or delete)</span>
+          </label>
+        </div>
+
+        <div id="archive-modal-feedback" class="text-xs font-mono min-h-[20px] p-2 rounded bg-slate-950/60 border border-slate-800">
+          Ready to archive matching messages.
+        </div>
+
+        <div class="flex items-center justify-end space-x-3 pt-3 border-t border-slate-800">
+          <button onclick="closeSmartArchiveModal()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded-lg">Cancel</button>
+          <button id="archive-btn-execute" onclick="executeSmartArchive()" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg flex items-center shadow-sm">
+            <i class="fa-solid fa-play mr-1.5"></i> Run Archival & Purge
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Microsoft OAuth 2.0 Device Flow Modal -->
+  <div id="oauth-modal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-xl max-w-md w-full p-6 shadow-2xl">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <h3 class="text-sm font-bold text-white flex items-center gap-2">
+          <i class="fa-brands fa-microsoft text-sky-400 text-base"></i>
+          <span>Microsoft Modern Authentication (OAuth 2.0)</span>
+        </h3>
+        <button onclick="closeOAuthModal()" class="text-slate-400 hover:text-white">&times;</button>
+      </div>
+
+      <div class="mt-4 space-y-4">
+        <p class="text-xs text-slate-300">
+          Microsoft requires Modern Authentication for Hotmail / Outlook. Complete authorization in your browser with these steps:
+        </p>
+
+        <!-- Steps Box -->
+        <div class="bg-slate-950 p-4 rounded-lg border border-slate-800 space-y-3">
+          <!-- Step 1 -->
+          <div class="flex items-start gap-3">
+            <div class="w-6 h-6 rounded-full bg-indigo-600/30 text-indigo-400 border border-indigo-500/40 flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">1</div>
+            <div>
+              <div class="text-xs text-slate-300 font-semibold mb-1">Open Microsoft Sign-In Page</div>
+              <a id="oauth-verify-link" href="https://www.microsoft.com/link" target="_blank" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded text-xs font-semibold transition shadow-sm">
+                <span>Open https://www.microsoft.com/link</span>
+                <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+              </a>
+            </div>
+          </div>
+
+          <!-- Step 2 -->
+          <div class="flex items-start gap-3 pt-2.5 border-t border-slate-900">
+            <div class="w-6 h-6 rounded-full bg-indigo-600/30 text-indigo-400 border border-indigo-500/40 flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">2</div>
+            <div class="w-full">
+              <div class="text-xs text-slate-300 font-semibold mb-1">Enter This Code & Approve Access</div>
+              <div class="flex items-center gap-2">
+                <input type="text" id="oauth-user-code" readonly value="FETCHING..." class="w-full bg-slate-900 border border-slate-700 rounded px-3 py-2 text-center font-mono text-lg font-bold tracking-widest text-emerald-400 select-all shadow-inner">
+                <button onclick="copyOAuthCode()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded text-xs font-medium transition shrink-0 border border-slate-700 flex items-center gap-1" title="Copy code">
+                  <i class="fa-regular fa-copy" id="oauth-copy-icon"></i>
+                  <span id="oauth-copy-label">Copy</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Telemetry & Polling Status -->
+        <div id="oauth-status-container" class="text-xs font-mono p-3 rounded bg-slate-950/80 border border-slate-800 flex items-center gap-2 text-slate-400">
+          <i class="fa-solid fa-spinner fa-spin text-indigo-400" id="oauth-spinner"></i>
+          <span id="oauth-status-text">Initiating device authorization flow...</span>
+        </div>
+
+        <div class="flex items-center justify-end space-x-3 pt-2 border-t border-slate-800/80">
+          <button onclick="closeOAuthModal()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded-lg transition">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Account Form & Setup Guides -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-8 pt-4 border-t border-slate-800" id="add-account">
+    <!-- Form -->
+    <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 shadow-sm">
+      <h2 class="text-base font-bold text-white mb-2 flex items-center gap-2">
+        <i class="fa-solid fa-user-plus text-indigo-400"></i> Add Email Account
+      </h2>
+      <p class="text-xs text-slate-400 mb-4">
+        Add an account to synchronize live emails into your local DuckDB archive.
+      </p>
+
+      <form action="{{ url_for('accounts.save_account_action') }}" method="POST" class="space-y-3">
+        <div>
+          <label class="block text-xs font-medium text-slate-300 mb-1">Provider</label>
+          <select name="provider" id="provider-select" onchange="applyPreset()" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white">
+            <option value="icloud">iCloud / .Mac / .Me</option>
+            <option value="gmail">Gmail</option>
+            <option value="hotmail">Hotmail / Outlook</option>
+            <option value="custom">Custom IMAP</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-300 mb-1">Account Display Name</label>
+          <input type="text" name="name" id="acc-name" value="iCloud (.Mac)" required class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white">
+        </div>
+
+        <div class="grid grid-cols-3 gap-2">
+          <div class="col-span-2">
+            <label class="block text-xs font-medium text-slate-300 mb-1">IMAP Host</label>
+            <input type="text" name="host" id="acc-host" value="imap.mail.me.com" required class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white">
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Port</label>
+            <input type="number" name="port" id="acc-port" value="993" required class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white">
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-300 mb-1">Email / Username</label>
+          <input type="text" name="username" placeholder="user@icloud.com" required class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white">
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-300 mb-1" id="acc-password-label">App-Specific Password / Credentials</label>
+          <input type="password" name="password" id="acc-password" placeholder="xxxx-xxxx-xxxx-xxxx" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white">
+          <p class="text-[11px] text-slate-500 mt-1" id="acc-password-help">Never use your primary account password. Hotmail/Outlook accounts use OAuth 2.0 (password optional).</p>
+        </div>
+
+        <div class="pt-2">
+          <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs py-2 rounded-lg transition shadow-sm">
+            Save Account
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Security & App Password Instructions -->
+    <div class="space-y-4">
+      <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 shadow-sm">
+        <h3 class="text-sm font-bold text-white mb-3 flex items-center gap-2">
+          <i class="fa-solid fa-shield-halved text-emerald-400"></i> Provider Setup Guide
+        </h3>
+
+        <!-- iCloud / .Mac Accordion -->
+        <div class="space-y-3 text-xs text-slate-300">
+          <div class="p-3 bg-slate-950 rounded-lg border border-slate-800">
+            <h4 class="font-semibold text-sky-300 flex items-center gap-1.5">
+              <i class="fa-brands fa-apple"></i> iCloud / .Mac / .Me Setup
+            </h4>
+            <ol class="list-decimal list-inside mt-1.5 space-y-1 text-slate-400">
+              <li>Log in to <a href="https://appleid.apple.com" target="_blank" class="text-indigo-400 hover:underline">appleid.apple.com</a></li>
+              <li>Go to <strong>Sign-In and Security</strong> &rarr; <strong>App-Specific Passwords</strong>.</li>
+              <li>Generate a password named "MailData".</li>
+              <li>Use your full iCloud/.Mac email and paste the generated 16-character code.</li>
+            </ol>
+          </div>
+
+          <!-- Gmail Accordion -->
+          <div class="p-3 bg-slate-950 rounded-lg border border-slate-800">
+            <h4 class="font-semibold text-rose-300 flex items-center gap-1.5">
+              <i class="fa-brands fa-google"></i> Gmail Setup
+            </h4>
+            <ol class="list-decimal list-inside mt-1.5 space-y-1 text-slate-400">
+              <li>Enable 2-Step Verification on your Google account.</li>
+              <li>Visit <a href="https://myaccount.google.com/apppasswords" target="_blank" class="text-indigo-400 hover:underline">myaccount.google.com/apppasswords</a>.</li>
+              <li>Create an app named "MailData" and copy the 16-character password.</li>
+            </ol>
+          </div>
+
+          <!-- Hotmail Accordion -->
+          <div class="p-3 bg-slate-950 rounded-lg border border-slate-800">
+            <h4 class="font-semibold text-sky-300 flex items-center gap-1.5">
+              <i class="fa-brands fa-microsoft"></i> Hotmail / Outlook Setup (Modern Auth)
+            </h4>
+            <p class="text-slate-400 mt-1">
+              Microsoft deprecated Basic Auth & App Passwords in September 2024. MailData connects via <span class="text-emerald-400 font-medium">OAuth 2.0 / XOAUTH2</span>.
+            </p>
+            <ol class="list-decimal list-inside mt-1.5 space-y-1 text-slate-400">
+              <li>Add your email address and click <strong>Save Account</strong>.</li>
+              <li>Click the blue <strong>"Authorize with Microsoft (OAuth 2.0)"</strong> button.</li>
+              <li>Enter the 8-character code at <a href="https://www.microsoft.com/link" target="_blank" class="text-indigo-400 hover:underline">microsoft.com/link</a> to approve in your browser.</li>
+            </ol>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const PRESETS = {{ presets|tojson }};
+const ACCOUNTS = {{ accounts|tojson }};
+
+function applyPreset() {
+  const p = document.getElementById('provider-select').value;
+  const preset = PRESETS[p];
+  if (preset) {
+    document.getElementById('acc-name').value = preset.name;
+    document.getElementById('acc-host').value = preset.host;
+    document.getElementById('acc-port').value = preset.port;
+
+    const pwdInput = document.getElementById('acc-password');
+    const pwdHelp = document.getElementById('acc-password-help');
+    if (p === 'hotmail') {
+      pwdInput.required = false;
+      pwdInput.placeholder = "(Optional - Authorized via OAuth 2.0)";
+      pwdHelp.innerHTML = "<span class='text-sky-400 font-medium'>Modern Auth:</span> Hotmail/Outlook connects via OAuth 2.0. Leave blank and click <strong>Authorize with Microsoft</strong> after saving.";
+    } else {
+      pwdInput.required = true;
+      pwdInput.placeholder = "xxxx-xxxx-xxxx-xxxx";
+      pwdHelp.textContent = "Never use your primary account password. See instructions on right.";
+    }
+  }
+}
+
+function folderIcon(name) {
+  const n = name.toLowerCase();
+  if (n === 'inbox') return 'fa-inbox text-indigo-400';
+  if (n.includes('junk') || n.includes('spam')) return 'fa-biohazard text-amber-400';
+  if (n.includes('trash') || n.includes('deleted')) return 'fa-trash-can text-rose-400';
+  if (n.includes('draft')) return 'fa-file-lines text-slate-400';
+  if (n.includes('sent')) return 'fa-paper-plane text-sky-400';
+  if (n.includes('archive')) return 'fa-box-archive text-emerald-400';
+  if (n.includes('notes')) return 'fa-note-sticky text-yellow-400';
+  return 'fa-folder text-slate-400';
+}
+
+async function loadFolderCounts(accId) {
+  const container = document.getElementById(`folders-container-${accId}`);
+  const spinner = document.getElementById(`spin-folders-${accId}`);
+  if (spinner) spinner.classList.add('fa-spin');
+
+  try {
+    const res = await fetch(`/api/accounts/${accId}/folders`);
+    const data = await res.json();
+    if (data.success && data.folder_stats) {
+      const acc = ACCOUNTS.find(a => a.id === accId);
+      if (acc) {
+        acc.folder_stats = data.folder_stats;
+        acc.folders = data.folder_stats.map(f => f.folder);
+      }
+
+      if (data.folder_stats.length === 0) {
+        container.innerHTML = '<div class="text-[11px] text-slate-500 py-1 italic">No folders found on server.</div>';
+        return;
+      }
+
+      let html = '';
+      data.folder_stats.forEach(f => {
+        html += `
+          <div class="flex items-center justify-between py-1 px-2 rounded bg-slate-950/70 border border-slate-800/80 text-[11px] hover:border-slate-700 transition">
+            <div class="flex items-center gap-1.5 truncate pr-2">
+              <i class="fa-solid ${folderIcon(f.folder)} text-[11px] shrink-0"></i>
+              <span class="truncate font-mono ${f.messages > 0 ? 'text-slate-200 font-medium' : 'text-slate-500'}" title="${f.folder}">${f.folder}</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span class="font-mono font-semibold ${f.messages > 0 ? 'text-white' : 'text-slate-600'}">${f.messages.toLocaleString()}</span>
+              ${f.unseen > 0 ? `<span class="px-1.5 py-0.2 rounded-full text-[10px] bg-indigo-500/20 text-indigo-300 font-mono font-semibold" title="${f.unseen} unread">${f.unseen} unread</span>` : ''}
+            </div>
+          </div>
+        `;
+      });
+
+      html += `
+        <div class="pt-2 mt-1 border-t border-slate-800/80 flex items-center justify-between text-[11px] font-mono text-slate-400">
+          <span>Server Total:</span>
+          <span class="text-white font-semibold">${data.total_messages.toLocaleString()} msgs ${data.total_unseen > 0 ? `<span class="text-indigo-400">(${data.total_unseen.toLocaleString()} unread)</span>` : ''}</span>
+        </div>
+      `;
+      container.innerHTML = html;
+    } else {
+      container.innerHTML = `<div class="text-[11px] text-rose-400 py-1 font-mono">✗ ${data.message || 'Failed to query folders'}</div>`;
+    }
+  } catch (err) {
+    container.innerHTML = '<div class="text-[11px] text-rose-400 py-1 font-mono">✗ Network error querying folders</div>';
+  } finally {
+    if (spinner) spinner.classList.remove('fa-spin');
+  }
+}
+
+let currentArchiveAccId = null;
+
+function openSmartArchiveModal(accId) {
+  const acc = ACCOUNTS.find(a => a.id === accId) || {};
+  currentArchiveAccId = accId;
+  document.getElementById('archive-modal-title').textContent = `Archive & Purge: ${acc.name || accId}`;
+  document.getElementById('archive-modal-feedback').textContent = 'Ready to archive matching messages.';
+
+  // Populate folder select dropdown
+  const folderSelect = document.getElementById('archive-folder-select');
+  folderSelect.innerHTML = '<option value="__priority__" selected>Auto: Default Priority Pipeline (Junk → Deleted → Archive → Inbox → Sent)</option>';
+
+  if (acc.folder_stats && acc.folder_stats.length) {
+    acc.folder_stats.forEach(f => {
+      const opt = document.createElement('option');
+      opt.value = f.folder;
+      opt.textContent = `${f.folder} (${f.messages.toLocaleString()} emails)`;
+      folderSelect.appendChild(opt);
+    });
+  } else if (acc.folders && acc.folders.length) {
+    acc.folders.forEach(f => {
+      const opt = document.createElement('option');
+      opt.value = f;
+      opt.textContent = f;
+      folderSelect.appendChild(opt);
+    });
+  }
+
+  document.getElementById('smart-archive-modal').classList.remove('hidden');
+}
+
+function closeSmartArchiveModal() {
+  document.getElementById('smart-archive-modal').classList.add('hidden');
+}
+
+async function testConnection(accId) {
+  const statusEl = document.getElementById(`status-${accId}`);
+  statusEl.className = 'text-[11px] font-mono text-center text-slate-400';
+  statusEl.textContent = 'Connecting...';
+
+  try {
+    const res = await fetch(`/api/accounts/${accId}/test`, {method: 'POST'});
+    const data = await res.json();
+    if (data.success) {
+      statusEl.className = 'text-[11px] font-mono text-center text-emerald-400';
+      statusEl.textContent = '✓ Connected successfully!';
+      if (data.folder_stats) {
+        loadFolderCounts(accId);
+      }
+    } else {
+      statusEl.className = 'text-[11px] font-mono text-center text-rose-400';
+      statusEl.textContent = '✗ ' + (data.message || 'Failed');
+    }
+  } catch (err) {
+    statusEl.className = 'text-[11px] font-mono text-center text-rose-400';
+    statusEl.textContent = '✗ Network error';
+  }
+}
+
+async function executeSmartArchive() {
+  if (!currentArchiveAccId) return;
+
+  const folderSelectVal = document.getElementById('archive-folder-select').value;
+  const targetFolders = (folderSelectVal === '__priority__') ? null : [folderSelectVal];
+  const maxEmails = parseInt(document.getElementById('archive-max-emails').value) || 50;
+  const model = document.getElementById('archive-ai-model').value || 'gemma2:9b';
+  const deleteFromServer = document.getElementById('policy-delete-server').checked;
+  const dryRun = document.getElementById('policy-dry-run').checked;
+
+  const feedback = document.getElementById('archive-modal-feedback');
+  const btn = document.getElementById('archive-btn-execute');
+
+  btn.disabled = true;
+  feedback.className = 'text-xs font-mono text-indigo-400';
+  feedback.textContent = 'Enqueuing smart archival & AI scan...';
+
+  try {
+    const res = await fetch(`/api/accounts/${currentArchiveAccId}/smart-archive`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        folders: targetFolders,
+        delete_from_server: deleteFromServer,
+        dry_run: dryRun,
+        max_emails: maxEmails,
+        model: model,
+      })
+    });
+    const data = await res.json();
+    if (data.success) {
+      closeSmartArchiveModal();
+      showToast('success', 'Archival Queued', data.message);
+      toggleJobDrawer(true);
+      fetchJobsAndUpdateUI();
+    } else {
+      feedback.className = 'text-xs font-mono text-rose-400';
+      feedback.textContent = `✗ ${data.message}`;
+    }
+  } catch (err) {
+    feedback.className = 'text-xs font-mono text-rose-400';
+    feedback.textContent = '✗ Network error during archival';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function runDeduplication() {
+  if (!confirm('Run database deduplication? This prunes redundant duplicate email rows across your imported mbox archives.')) {
+    return;
+  }
+  try {
+    const res = await fetch('/api/deduplicate', {method: 'POST'});
+    const data = await res.json();
+    alert(data.message);
+    location.reload();
+  } catch (err) {
+    alert('Error running deduplication');
+  }
+}
+
+async function deleteAccount(accId, name) {
+  if (!confirm(`Are you sure you want to remove account '${name}'?\n\nThis will remove the account credentials and sync configuration. Your archived emails in MailBoxData will remain safe.`)) {
+    return;
+  }
+  try {
+    const res = await fetch(`/api/accounts/${accId}`, { method: 'DELETE' });
+    const data = await res.json();
+    if (data.success) {
+      const card = document.getElementById(`account-card-${accId}`);
+      if (card) card.remove();
+      window.location.reload();
+    } else {
+      alert("Failed to remove account: " + (data.message || "Unknown error"));
+    }
+  } catch (err) {
+    alert("Network error: " + err);
+  }
+}
+
+let oauthPollTimer = null;
+let currentOAuthAccId = null;
+let currentOAuthDeviceCode = null;
+
+async function openOAuthModal(accId, name, username) {
+  currentOAuthAccId = accId;
+  const modal = document.getElementById('oauth-modal');
+  const userCodeInput = document.getElementById('oauth-user-code');
+  const verifyLink = document.getElementById('oauth-verify-link');
+  const statusText = document.getElementById('oauth-status-text');
+  const spinner = document.getElementById('oauth-spinner');
+  const copyLabel = document.getElementById('oauth-copy-label');
+  const copyIcon = document.getElementById('oauth-copy-icon');
+
+  userCodeInput.value = 'FETCHING...';
+  statusText.textContent = 'Initiating Microsoft Modern Auth flow...';
+  spinner.className = 'fa-solid fa-spinner fa-spin text-indigo-400';
+  modal.classList.remove('hidden');
+
+  if (copyLabel) copyLabel.textContent = 'Copy';
+  if (copyIcon) copyIcon.className = 'fa-regular fa-copy';
+
+  try {
+    const res = await fetch(`/api/accounts/${accId}/oauth/initiate`, { method: 'POST' });
+    const data = await res.json();
+
+    if (data.success && data.user_code) {
+      userCodeInput.value = data.user_code;
+      verifyLink.href = data.verification_uri;
+      currentOAuthDeviceCode = data.device_code;
+      statusText.textContent = `Open link in browser, sign in as ${username}, and enter code.`;
+
+      // Start polling loop
+      const intervalSec = (data.interval || 5) * 1000;
+      if (oauthPollTimer) clearInterval(oauthPollTimer);
+      oauthPollTimer = setInterval(() => pollOAuthStatus(accId, data.device_code), intervalSec);
+    } else {
+      statusText.textContent = `Error: ${data.message || 'Could not initiate flow'}`;
+      spinner.className = 'fa-solid fa-circle-exclamation text-rose-400';
+    }
+  } catch (err) {
+    statusText.textContent = `Network error: ${err.message}`;
+    spinner.className = 'fa-solid fa-circle-exclamation text-rose-400';
+  }
+}
+
+function closeOAuthModal() {
+  if (oauthPollTimer) {
+    clearInterval(oauthPollTimer);
+    oauthPollTimer = null;
+  }
+  document.getElementById('oauth-modal').classList.add('hidden');
+}
+
+function copyOAuthCode() {
+  const code = document.getElementById('oauth-user-code').value;
+  if (!code || code === 'FETCHING...') return;
+  navigator.clipboard.writeText(code).then(() => {
+    const copyLabel = document.getElementById('oauth-copy-label');
+    const copyIcon = document.getElementById('oauth-copy-icon');
+    if (copyLabel) copyLabel.textContent = 'Copied!';
+    if (copyIcon) copyIcon.className = 'fa-solid fa-check text-emerald-400';
+    setTimeout(() => {
+      if (copyLabel) copyLabel.textContent = 'Copy';
+      if (copyIcon) copyIcon.className = 'fa-regular fa-copy';
+    }, 2500);
+  });
+}
+
+async function pollOAuthStatus(accId, deviceCode) {
+  try {
+    const res = await fetch(`/api/accounts/${accId}/oauth/poll`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ device_code: deviceCode })
+    });
+    const data = await res.json();
+    const statusText = document.getElementById('oauth-status-text');
+    const spinner = document.getElementById('oauth-spinner');
+
+    if (data.status === 'success') {
+      clearInterval(oauthPollTimer);
+      oauthPollTimer = null;
+      spinner.className = 'fa-solid fa-circle-check text-emerald-400 text-base';
+      statusText.innerHTML = '<span class="text-emerald-400 font-semibold">Success! Connected via OAuth 2.0. Reloading...</span>';
+      setTimeout(() => {
+        closeOAuthModal();
+        window.location.reload();
+      }, 1500);
+    } else if (data.status === 'pending') {
+      // Still waiting
+    } else {
+      clearInterval(oauthPollTimer);
+      oauthPollTimer = null;
+      spinner.className = 'fa-solid fa-circle-xmark text-rose-400 text-base';
+      statusText.textContent = data.message || 'Authorization failed or timed out.';
+    }
+  } catch (err) {
+    // continue polling on intermittent error
+  }
+}
+
+// Automatically fetch live folder counts on page load
+document.addEventListener('DOMContentLoaded', () => {
+  ACCOUNTS.forEach(a => {
+    loadFolderCounts(a.id);
+  });
+});
+</script>
+{% endblock %}

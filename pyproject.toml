@@ -1,0 +1,97 @@
+[build-system]
+requires = ["setuptools>=64.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "maildata"
+version = "2.0.0"
+description = "High-performance email intelligence, conversation threading, vector search, and archival platform built on DuckDB and PostgreSQL"
+readme = "README.md"
+license = "BSD-3-Clause"
+license-files = ["LICENCE", "LICENCE.md"]
+authors = [
+    { name = "A. K. Holz", email = "salamcast@gmail.com" }
+]
+requires-python = ">=3.11"
+keywords = [
+    "email",
+    "mbox",
+    "duckdb",
+    "vector-search",
+    "embeddings",
+    "ollama",
+    "gemma2",
+    "threat-intelligence",
+    "scam-detection",
+    "postgres",
+    "archival",
+    "imap",
+    "conversation-threading"
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Communications :: Email",
+    "Topic :: Database",
+    "Topic :: Security",
+]
+dependencies = [
+    "duckdb>=1.1.0",
+    "flask>=3.0.0",
+    "python-dotenv>=1.0.0",
+    "requests>=2.31.0",
+    "beautifulsoup4>=4.12.0",
+    "numpy>=1.26.0",
+    "scikit-learn>=1.4.0",
+    "pandas>=2.2.0",
+]
+
+[project.optional-dependencies]
+postgres = [
+    "psycopg2-binary>=2.9.9",
+    "sqlalchemy>=2.0.30",
+]
+all = [
+    "psycopg2-binary>=2.9.9",
+    "sqlalchemy>=2.0.30",
+]
+dev = [
+    "build>=1.0.0",
+    "twine>=5.0.0",
+    "pytest>=8.0.0",
+    "ruff>=0.4.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/salamcast/MailData"
+Repository = "https://github.com/salamcast/MailData.git"
+Issues = "https://github.com/salamcast/MailData/issues"
+
+[project.scripts]
+maildata = "maildata.cli:main"
+maildata-web = "maildata.cli:main"
+maildata-cli = "mbox2db:main"
+maildata-postgres = "mbox2postgres:main"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["maildata*"]
+
+[tool.setuptools.package-data]
+maildata = [
+    "templates/*.html",
+    "templates/**/*.html",
+    "static/css/*.css",
+    "static/js/*.js",
+    "static/**/*",
+    "*.json",
+    "*.sql"
+]

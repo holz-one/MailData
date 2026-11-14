@@ -1,0 +1,181 @@
+{% extends "base.html" %}
+
+{% block title %}Vector Search &bull; MailData{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  <!-- Search Control Header -->
+  <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 shadow-sm">
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-4">
+      <div>
+        <h1 class="text-xl font-bold text-white flex items-center gap-2">
+          <i class="fa-solid fa-bolt text-indigo-400"></i>
+          <span>DuckDB Vector Similarity Search</span>
+        </h1>
+        <p class="text-xs text-slate-400 mt-1">
+          Perform semantic natural language similarity queries across email content using 768-dim embeddings
+        </p>
+      </div>
+
+      <!-- Embedding Provider & Stats Pill -->
+      <div class="flex items-center space-x-2">
+        <span class="px-2.5 py-1 rounded-full text-xs font-mono border {% if provider.startswith('ollama') %}bg-emerald-500/20 text-emerald-300 border-emerald-500/30{% elif provider.startswith('gemini') %}bg-indigo-500/20 text-indigo-300 border-indigo-500/30{% else %}bg-amber-500/10 text-amber-300 border-amber-500/20{% endif %}">
+          <i class="fa-solid {% if provider.startswith('ollama') %}fa-house-signal text-emerald-400{% elif provider.startswith('gemini') %}fa-cloud text-indigo-400{% else %}fa-microchip text-amber-400{% endif %} mr-1"></i> {{ provider }}
+        </span>
+        <span class="px-2.5 py-1 rounded-full text-xs font-mono bg-slate-800 text-slate-300 border border-slate-700">
+          {{ "{:,}".format(total_embeddings) }} / {{ "{:,}".format(total_emails) }} indexed
+        </span>
+      </div>
+    </div>
+
+    <!-- Main Search Form -->
+    <form action="{{ url_for('search.search_page') }}" method="GET" class="space-y-4">
+      <div class="relative">
+        <input type="text" name="q" value="{{ query }}" placeholder="Search by meaning: e.g. 'threat demanding bitcoin', 'receipts for plane tickets', 'suspicious login attempts'..." 
+               class="w-full bg-slate-950 border border-indigo-500/50 rounded-xl pl-11 pr-28 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-inner">
+        <i class="fa-solid fa-magnifying-glass absolute left-4 top-3.5 text-indigo-400 text-base"></i>
+        <button type="submit" class="absolute right-2 top-2 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs px-4 py-2 rounded-lg transition shadow-sm">
+          Search
+        </button>
+      </div>
+
+      <!-- Options Row -->
+      <div class="flex flex-wrap items-center justify-between text-xs text-slate-400 gap-3">
+        <div class="flex items-center space-x-4">
+          <span class="font-medium text-slate-300">Mode:</span>
+          <label class="inline-flex items-center cursor-pointer">
+            <input type="radio" name="mode" value="vector" {% if mode == 'vector' %}checked{% endif %} class="text-indigo-600 focus:ring-0">
+            <span class="ml-1.5 text-slate-200 font-medium">Semantic Vector Search</span>
+          </label>
+          <label class="inline-flex items-center cursor-pointer">
+            <input type="radio" name="mode" value="keyword" {% if mode == 'keyword' %}checked{% endif %} class="text-indigo-600 focus:ring-0">
+            <span class="ml-1.5 text-slate-300">Exact Keyword</span>
+          </label>
+        </div>
+
+        <div class="flex items-center space-x-2">
+          <span>Top Results:</span>
+          <select name="limit" class="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white text-xs">
+            <option value="10" {% if limit == 10 %}selected{% endif %}>10</option>
+            <option value="20" {% if limit == 20 %}selected{% endif %}>20</option>
+            <option value="50" {% if limit == 50 %}selected{% endif %}>50</option>
+          </select>
+        </div>
+      </div>
+    </form>
+
+    <!-- Indexing Helper Bar -->
+    <div class="mt-5 pt-4 border-t border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
+      <div class="text-slate-400 flex items-center gap-1.5">
+        <i class="fa-solid fa-circle-info text-indigo-400"></i>
+        <span>Need to generate vector embeddings for more emails?</span>
+      </div>
+      <div class="flex items-center space-x-3">
+        <button id="btn-index-batch" onclick="indexNextBatch(100)" class="inline-flex items-center px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-indigo-500/30 font-medium rounded-lg transition">
+          <i class="fa-solid fa-arrows-rotate mr-1.5" id="index-spinner"></i>
+          <span>Index Next 100 Emails</span>
+        </button>
+        <span id="index-status" class="text-emerald-400 font-mono text-[11px]"></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Results Section -->
+  {% if query %}
+  <div class="space-y-4">
+    <div class="flex items-center justify-between text-xs text-slate-400">
+      <div>
+        Showing {{ results|length }} results for <span class="font-semibold text-white">"{{ query }}"</span>
+      </div>
+      <div class="font-mono text-[11px]">
+        Engine: {% if mode == 'vector' %}DuckDB array_cosine_similarity{% else %}SQL ILIKE Filter{% endif %}
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 gap-4">
+      {% for item in results %}
+      <div class="bg-slate-900/60 border border-slate-800 hover:border-indigo-500/40 rounded-xl p-5 shadow-sm transition">
+        <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center gap-2">
+              <a href="{{ url_for('main.email_detail', email_id=item.id) }}" class="text-base font-bold text-white hover:text-indigo-400 transition truncate">
+                {{ item.subject or '(No subject)' }}
+              </a>
+              {% if item.btc_wallets and item.btc_wallets|length > 0 %}
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30 shrink-0">
+                  <i class="fa-brands fa-bitcoin mr-1"></i> {{ item.btc_wallets|length }} Wallet
+                </span>
+              {% endif %}
+            </div>
+
+            <div class="mt-1 flex items-center space-x-3 text-xs text-slate-400">
+              <span class="font-medium text-slate-300">{{ item.sender }}</span>
+              <span>&bull;</span>
+              <span class="font-mono text-slate-500">{{ item.date[:16] if item.date else '-' }}</span>
+              <span>&bull;</span>
+              <span class="font-mono text-indigo-400/80">{{ item.mbox_source }}</span>
+            </div>
+
+            <p class="mt-2 text-xs text-slate-300 font-sans line-clamp-2 leading-relaxed">
+              {{ item.body_snippet }}
+            </p>
+          </div>
+
+          <!-- Similarity Score Meter -->
+          {% if item.similarity_score is defined %}
+          <div class="sm:text-right shrink-0 flex sm:flex-col items-center sm:items-end justify-between gap-1 pt-1">
+            <div class="text-[11px] font-mono text-indigo-300 font-semibold">
+              {{ "%.1f"|format(item.similarity_score * 100) }}% match
+            </div>
+            <div class="w-20 bg-slate-800 rounded-full h-1.5">
+              <div class="bg-indigo-500 h-1.5 rounded-full" style="width: {{ [100, [0, (item.similarity_score * 100)|int]|max]|min }}%"></div>
+            </div>
+            <div class="text-[10px] text-slate-500 font-mono mt-0.5">cosine sim</div>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+      {% else %}
+      <div class="bg-slate-900/40 border border-slate-800 rounded-xl p-12 text-center text-slate-500">
+        <i class="fa-solid fa-magnifying-glass text-3xl mb-2 block text-slate-600"></i>
+        No matching emails found. Try indexing more embeddings or adjusting your query.
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function indexNextBatch(size) {
+  const btn = document.getElementById('btn-index-batch');
+  const spinner = document.getElementById('index-spinner');
+  const status = document.getElementById('index-status');
+  
+  btn.disabled = true;
+  spinner.classList.add('fa-spin');
+  status.textContent = 'Generating embeddings...';
+
+  try {
+    const res = await fetch('{{ url_for("search.api_index_batch") }}', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({batch_size: size})
+    });
+    const data = await res.json();
+    if (res.ok) {
+      status.textContent = `Indexed +${data.indexed_in_batch} emails! Total: ${data.total_embeddings.toLocaleString()}`;
+    } else {
+      status.textContent = `Error: ${data.error || 'Failed'}`;
+    }
+  } catch (err) {
+    status.textContent = 'Network error while indexing';
+  } finally {
+    btn.disabled = false;
+    spinner.classList.remove('fa-spin');
+  }
+}
+</script>
+{% endblock %}

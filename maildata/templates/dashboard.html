@@ -1,0 +1,199 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard &bull; MailData{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  <!-- Page Header -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-4 border-b border-slate-800">
+    <div>
+      <h1 class="text-2xl font-bold tracking-tight text-white flex items-center gap-2">
+        <span>Email Archive & Intelligence</span>
+      </h1>
+      <p class="text-sm text-slate-400 mt-1">
+        Local DuckDB storage with vector search & scam pattern detection
+      </p>
+    </div>
+    <div class="mt-4 sm:mt-0 flex flex-wrap items-center gap-2">
+      <a href="{{ url_for('main.timeline') }}" class="flex flex-col items-center justify-center px-3 py-1.5 bg-slate-800/80 hover:bg-slate-700 text-sky-300 text-[11px] font-medium rounded-lg border border-slate-700 transition shadow-sm group">
+        <i class="fa-solid fa-calendar-days text-sm mb-0.5 group-hover:scale-110 transition-transform"></i>
+        <span>Timeline</span>
+      </a>
+      <a href="{{ url_for('main.categories') }}" class="flex flex-col items-center justify-center px-3 py-1.5 bg-slate-800/80 hover:bg-slate-700 text-purple-300 text-[11px] font-medium rounded-lg border border-slate-700 transition shadow-sm group">
+        <i class="fa-solid fa-folder-tree text-sm mb-0.5 group-hover:scale-110 transition-transform"></i>
+        <span>Categories</span>
+      </a>
+      <a href="{{ url_for('main.mailboxes') }}" class="flex flex-col items-center justify-center px-3 py-1.5 bg-slate-800/80 hover:bg-slate-700 text-indigo-300 text-[11px] font-medium rounded-lg border border-slate-700 transition shadow-sm group">
+        <i class="fa-solid fa-box-archive text-sm mb-0.5 group-hover:scale-110 transition-transform"></i>
+        <span>Mailboxes</span>
+      </a>
+      <button onclick="openAiRescanModal()" class="flex flex-col items-center justify-center px-3 py-1.5 bg-purple-950/60 hover:bg-purple-900/60 text-purple-300 text-[11px] font-semibold rounded-lg border border-purple-500/30 transition shadow-sm group">
+        <i class="fa-solid fa-wand-magic-sparkles text-sm text-purple-400 mb-0.5 group-hover:scale-110 transition-transform"></i>
+        <span>AI Rescan</span>
+      </button>
+      <a href="{{ url_for('search.search_page') }}" class="flex flex-col items-center justify-center px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold rounded-lg shadow-sm transition group">
+        <i class="fa-solid fa-magnifying-glass text-sm mb-0.5 group-hover:scale-110 transition-transform"></i>
+        <span>Search</span>
+      </a>
+      <a href="{{ url_for('accounts.accounts_page') }}" class="flex flex-col items-center justify-center px-3 py-1.5 bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-[11px] font-medium rounded-lg border border-slate-700 transition shadow-sm group">
+        <i class="fa-solid fa-users-gear text-sm mb-0.5 group-hover:scale-110 transition-transform"></i>
+        <span>Accounts</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- Metric Stat Cards -->
+  <div class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+    <!-- Card 1: Total Emails -->
+    <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-5 shadow-sm">
+      <div class="flex items-center justify-between">
+        <p class="text-sm font-medium text-slate-400">Total Archived Emails</p>
+        <span class="p-2 bg-indigo-500/10 text-indigo-400 rounded-lg"><i class="fa-solid fa-envelope text-lg"></i></span>
+      </div>
+      <p class="text-3xl font-bold text-white mt-2">{{ "{:,}".format(stats.total_emails) }}</p>
+      <div class="mt-2 text-xs text-slate-400 flex items-center gap-1">
+        <span class="text-emerald-400 font-medium">DuckDB</span> high-performance storage
+      </div>
+    </div>
+
+    <!-- Card 2: Crypto Intel -->
+    <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-5 shadow-sm">
+      <div class="flex items-center justify-between">
+        <p class="text-sm font-medium text-slate-400">Crypto Detections</p>
+        <span class="p-2 bg-amber-500/10 text-amber-400 rounded-lg"><i class="fa-brands fa-bitcoin text-lg"></i></span>
+      </div>
+      <p class="text-3xl font-bold text-amber-400 mt-2">{{ "{:,}".format(stats.wallets_count) }}</p>
+      <div class="mt-2 text-xs text-slate-400 flex items-center gap-1">
+        <a href="{{ url_for('main.intelligence') }}" class="text-amber-400 hover:underline">View wallet analysis &rarr;</a>
+      </div>
+    </div>
+
+    <!-- Card 3: Vector Embeddings -->
+    <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-5 shadow-sm">
+      <div class="flex items-center justify-between">
+        <p class="text-sm font-medium text-slate-400">Vector Embeddings</p>
+        <span class="p-2 bg-violet-500/10 text-violet-400 rounded-lg"><i class="fa-solid fa-brain text-lg"></i></span>
+      </div>
+      <p class="text-3xl font-bold text-violet-300 mt-2">{{ "{:,}".format(stats.embeddings_count) }}</p>
+      <div class="mt-2 text-xs text-slate-400 flex items-center gap-1">
+        <a href="{{ url_for('search.search_page') }}" class="text-violet-400 hover:underline">Index more vectors &rarr;</a>
+      </div>
+    </div>
+
+    <!-- Card 4: Accounts -->
+    <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-5 shadow-sm">
+      <div class="flex items-center justify-between">
+        <p class="text-sm font-medium text-slate-400">Configured Accounts</p>
+        <span class="p-2 bg-sky-500/10 text-sky-400 rounded-lg"><i class="fa-solid fa-server text-lg"></i></span>
+      </div>
+      <p class="text-3xl font-bold text-sky-300 mt-2">{{ accounts|length }}</p>
+      <div class="mt-2 text-xs text-slate-400 flex items-center gap-1">
+        <span>iCloud, Gmail, Hotmail</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Analysis Highlights & Instant Query Section -->
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+    <!-- Analysis Highlights -->
+    <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-5 shadow-sm flex flex-col justify-between">
+      <div>
+        <h2 class="text-base font-semibold text-white mb-3 flex items-center gap-2">
+          <i class="fa-solid fa-lightbulb text-amber-400"></i> Analysis Highlights
+        </h2>
+        <ul class="text-xs text-slate-400 space-y-3">
+          <li class="flex items-start gap-2">
+            <i class="fa-solid fa-shield-halved text-emerald-400 mt-0.5"></i>
+            <span><strong>Cryptographic Checksums:</strong> Base58Check and Bech32 validation filter out MIME decoding noise.</span>
+          </li>
+          <li class="flex items-start gap-2">
+            <i class="fa-solid fa-magnifying-glass-chart text-indigo-400 mt-0.5"></i>
+            <span><strong>DuckDB Cosine Similarity:</strong> Uses <code>array_cosine_similarity</code> on 768-dim embeddings for natural language queries.</span>
+          </li>
+          <li class="flex items-start gap-2">
+            <i class="fa-solid fa-cloud-arrow-down text-sky-400 mt-0.5"></i>
+            <span><strong>Single-Mbox Store:</strong> All accounts archived locally in clean single-message mbox trees.</span>
+          </li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Quick Search Bar -->
+    <div class="bg-indigo-950/30 border border-indigo-500/20 rounded-xl p-5 shadow-sm flex flex-col justify-between">
+      <div>
+        <h3 class="text-sm font-semibold text-indigo-200 mb-1 flex items-center gap-2">
+          <i class="fa-solid fa-magnifying-glass text-indigo-400"></i> Instant Vector Query
+        </h3>
+        <p class="text-xs text-slate-400 mb-3">
+          Search archived communications semantically across subjects and message contents.
+        </p>
+      </div>
+      <form action="{{ url_for('search.search_page') }}" method="GET" class="space-y-3">
+        <input type="hidden" name="mode" value="vector">
+        <input type="text" name="q" placeholder="e.g. bitcoin extortion threats..." class="w-full bg-slate-900 border border-indigo-500/40 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-400">
+        <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs py-2 rounded-lg transition">
+          Execute Vector Search
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Recent Archived Emails Table -->
+  <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-5 shadow-sm">
+    <div class="flex items-center justify-between mb-4">
+      <h2 class="text-base font-semibold text-white flex items-center gap-2">
+        <i class="fa-solid fa-clock-rotate-left text-slate-400"></i> Recently Added Messages
+      </h2>
+      <a href="{{ url_for('main.emails') }}" class="text-xs text-indigo-400 hover:text-indigo-300 font-medium">View All &rarr;</a>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-xs text-slate-300">
+        <thead class="text-slate-400 border-b border-slate-800 bg-slate-950/40 uppercase font-mono text-[11px]">
+          <tr>
+            <th class="py-3 px-3">Date</th>
+            <th class="py-3 px-3">Sender</th>
+            <th class="py-3 px-3">Subject</th>
+            <th class="py-3 px-3 text-right">Action</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800/60">
+          {% for em in recent_emails %}
+          <tr class="hover:bg-slate-800/40 transition">
+            <td class="py-2.5 px-3 font-mono text-slate-400 shrink-0 whitespace-nowrap">{{ em.date[:16] if em.date else '-' }}</td>
+            <td class="py-2.5 px-3 font-medium text-slate-200 truncate max-w-xs">{{ em.sender }}</td>
+            <td class="py-2.5 px-3 text-slate-300 truncate max-w-lg">
+              <a href="{{ url_for('main.email_detail', email_id=em.id) }}" class="hover:text-indigo-400 font-medium">
+                {{ em.subject or '(No subject)' }}
+              </a>
+              {% if em.btc_wallets and em.btc_wallets|length > 0 %}
+                <span class="ml-2 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                  <i class="fa-brands fa-bitcoin mr-1"></i>{{ em.btc_wallets|length }}
+                </span>
+              {% endif %}
+            </td>
+            <td class="py-2.5 px-3 text-right whitespace-nowrap">
+              <div class="inline-flex items-center gap-1.5 justify-end">
+                <button type="button"
+                        onclick="openMboxModal(this)"
+                        data-id="{{ em.id }}"
+                        data-source="{{ em.mbox_source }}"
+                        data-date="{{ em.date }}"
+                        data-sender="{{ em.sender|e }}"
+                        data-subject="{{ (em.subject or '')|e }}"
+                        title="Mbox Metadata & File Details"
+                        class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-sky-300 border border-slate-700 transition text-xs shadow-sm group">
+                  <i class="fa-solid fa-circle-info text-xs group-hover:scale-110 transition-transform"></i>
+                </button>
+                <a href="{{ url_for('main.email_detail', email_id=em.id) }}" class="inline-flex items-center px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-indigo-300 font-medium text-[11px] border border-slate-700 transition shadow-sm">
+                  <span>View</span> <i class="fa-solid fa-arrow-right ml-1 text-[10px]"></i>
+                </a>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

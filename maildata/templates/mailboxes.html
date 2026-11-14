@@ -1,0 +1,185 @@
+{% extends "base.html" %}
+
+{% block title %}Mailboxes by Account &bull; MailData{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  <!-- Page Header -->
+  <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-5">
+    <div>
+      <h1 class="text-2xl font-bold text-white flex items-center gap-2.5">
+        <i class="fa-solid fa-box-archive text-indigo-400"></i>
+        <span>Mailboxes by Account</span>
+      </h1>
+      <p class="text-sm text-slate-400 mt-1">
+        Browse and inspect all mailboxes organized by email account identity, disk storage, and recently generated archives.
+      </p>
+    </div>
+
+    <div class="flex items-center gap-3">
+      <div class="bg-slate-900 border border-slate-800 px-4 py-2 rounded-xl text-center flex flex-col items-center justify-center shadow-sm">
+        <i class="fa-solid fa-boxes-stacked text-base text-indigo-400 mb-0.5"></i>
+        <span class="text-xs text-slate-300"><strong class="text-white text-sm">{{ total_mboxes }}</strong> Total Mailboxes</span>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 px-4 py-2 rounded-xl text-center flex flex-col items-center justify-center shadow-sm">
+        <i class="fa-solid fa-envelope text-base text-emerald-400 mb-0.5"></i>
+        <span class="text-xs text-slate-300"><strong class="text-white text-sm">{{ "{:,}".format(total_emails) }}</strong> Indexed Emails</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mailboxes by Account Group -->
+  <div class="space-y-8">
+    {% for group_name, mbox_list in grouped_mailboxes.items() %}
+      <div class="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden shadow-sm">
+        <!-- Account Group Header -->
+        <div class="bg-slate-800/60 px-6 py-4 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-lg flex items-center justify-center 
+              {% if 'icloud' in group_name|lower or 'mac.com' in group_name|lower %}bg-sky-500/10 text-sky-400 border border-sky-500/20
+              {% elif 'gmail' in group_name|lower %}bg-rose-500/10 text-rose-400 border border-rose-500/20
+              {% elif 'hotmail' in group_name|lower %}bg-blue-500/10 text-blue-400 border border-blue-500/20
+              {% elif 'sender' in group_name|lower %}bg-emerald-500/10 text-emerald-400 border border-emerald-500/20
+              {% else %}bg-purple-500/10 text-purple-400 border border-purple-500/20{% endif %}">
+              {% if 'icloud' in group_name|lower or 'mac.com' in group_name|lower %}
+                <i class="fa-brands fa-apple text-xl"></i>
+              {% elif 'gmail' in group_name|lower %}
+                <i class="fa-brands fa-google text-lg"></i>
+              {% elif 'hotmail' in group_name|lower %}
+                <i class="fa-brands fa-microsoft text-lg"></i>
+              {% elif 'sender' in group_name|lower %}
+                <i class="fa-solid fa-address-book text-lg"></i>
+              {% else %}
+                <i class="fa-solid fa-folder-tree text-lg"></i>
+              {% endif %}
+            </div>
+            <div>
+              <h2 class="text-base font-semibold text-white">{{ group_name }}</h2>
+              <div class="text-xs text-slate-400 flex items-center gap-3 mt-0.5">
+                <span>{{ mbox_list|length }} mailbox{{ 'es' if mbox_list|length != 1 else '' }}</span>
+                <span>&bull;</span>
+                <span>{{ "{:,}".format(mbox_list|map(attribute='count')|sum) }} total emails</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Mailboxes Table -->
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-sm text-slate-300">
+            <thead class="bg-slate-950/60 text-xs uppercase font-medium text-slate-400 border-b border-slate-800/80">
+              <tr>
+                <th scope="col" class="px-6 py-3">Mailbox Name / Source</th>
+                <th scope="col" class="px-4 py-3">Status & Badges</th>
+                <th scope="col" class="px-4 py-3 text-right">Email Count</th>
+                <th scope="col" class="px-4 py-3 text-right">Disk Size</th>
+                <th scope="col" class="px-4 py-3">Date Coverage</th>
+                <th scope="col" class="px-6 py-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800/60">
+              {% for mb in mbox_list %}
+                <tr class="hover:bg-slate-800/40 transition">
+                  <!-- Name & Source -->
+                  <td class="px-6 py-3.5">
+                    <div class="font-medium text-white flex items-center gap-2">
+                      <i class="fa-regular fa-file-lines text-slate-400"></i>
+                      <span>{{ mb.clean_name }}</span>
+                      <button type="button"
+                              onclick="openMboxModal(this)"
+                              data-source="{{ mb.source }}"
+                              data-name="{{ mb.clean_name }}"
+                              data-count="{{ mb.count }}"
+                              data-size="{{ mb.disk_size }}"
+                              data-earliest="{{ mb.earliest_date or '' }}"
+                              data-latest="{{ mb.latest_date or '' }}"
+                              data-path="{{ mb.file_path }}"
+                              title="Mbox Store Metadata & On-Disk Info"
+                              class="text-slate-400 hover:text-sky-300 transition p-1 rounded hover:bg-slate-800 group">
+                        <i class="fa-solid fa-circle-info text-xs group-hover:scale-110 transition-transform"></i>
+                      </button>
+                    </div>
+                    <div class="text-xs text-slate-500 font-mono mt-0.5 truncate max-w-md" title="{{ mb.source }}">
+                      {{ mb.source }}
+                    </div>
+                  </td>
+
+                  <!-- Status & Badges (Indexed & Crypto Only) -->
+                  <td class="px-4 py-3.5">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      {% if mb.in_db %}
+                        <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                          <i class="fa-solid fa-circle-check text-[9px] mr-1 text-indigo-400"></i>Indexed
+                        </span>
+                      {% else %}
+                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30" title="Present on disk, not yet loaded into DuckDB">
+                          <i class="fa-solid fa-hard-drive text-[10px] mr-1 text-amber-400"></i>On Disk Only
+                        </span>
+                      {% endif %}
+
+                      {% if mb.wallets_count > 0 %}
+                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                          <i class="fa-brands fa-bitcoin text-[10px] text-amber-400"></i> {{ mb.wallets_count }} Crypto
+                        </span>
+                      {% endif %}
+                    </div>
+                  </td>
+
+                  <!-- Count -->
+                  <td class="px-4 py-3.5 text-right font-medium {% if mb.count > 0 %}text-white{% else %}text-slate-500{% endif %}">
+                    {{ "{:,}".format(mb.count) if mb.count > 0 else '—' }}
+                  </td>
+
+                  <!-- Disk Size -->
+                  <td class="px-4 py-3.5 text-right text-xs text-slate-400 font-mono">
+                    {{ mb.disk_size }}
+                  </td>
+
+                  <!-- Date Coverage -->
+                  <td class="px-4 py-3.5 text-xs text-slate-400 font-mono">
+                    {% if mb.earliest_date and mb.latest_date %}
+                      <span>{{ mb.earliest_date }}</span> &rarr; <span>{{ mb.latest_date }}</span>
+                    {% elif mb.latest_date %}
+                      <span>{{ mb.latest_date }}</span>
+                    {% else %}
+                      <span class="text-slate-600">—</span>
+                    {% endif %}
+                  </td>
+
+                  <!-- Actions -->
+                  <td class="px-6 py-3.5 text-right whitespace-nowrap">
+                    <div class="inline-flex items-center gap-2 justify-end">
+                      <button type="button"
+                              onclick="openMboxModal(this)"
+                              data-source="{{ mb.source }}"
+                              data-name="{{ mb.clean_name }}"
+                              data-count="{{ mb.count }}"
+                              data-size="{{ mb.disk_size }}"
+                              data-earliest="{{ mb.earliest_date or '' }}"
+                              data-latest="{{ mb.latest_date or '' }}"
+                              data-path="{{ mb.file_path }}"
+                              title="Mbox Store Metadata & On-Disk Info"
+                              class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-sky-300 border border-slate-700 transition text-xs shadow-sm group">
+                        <i class="fa-solid fa-circle-info text-xs group-hover:scale-110 transition-transform"></i>
+                      </button>
+                      {% if mb.in_db and mb.count > 0 %}
+                        <a href="{{ url_for('main.emails', source=mb.source) }}" 
+                           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 text-xs font-medium text-slate-200 hover:bg-indigo-600 hover:text-white border border-slate-700 transition shadow-sm">
+                          <span>Browse</span>
+                          <i class="fa-solid fa-arrow-right text-[10px]"></i>
+                        </a>
+                      {% else %}
+                        <span class="text-xs text-slate-500 italic">Unindexed</span>
+                      {% endif %}
+                    </div>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,7 @@
+include maildata.jpg
+include README.md
+include LICENCE
+include LICENCE.md
+include requirements.txt
+include install.sh
+include .env.example

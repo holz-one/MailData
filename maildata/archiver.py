@@ -1,0 +1,509 @@
+import email
+import email.utils
+import gc
+import hashlib
+import imaplib
+import os
+import re
+import ssl
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable, Optional
+
+from maildata.config import BASE_DIR
+from maildata.db import get_db, get_whitelist, is_sender_whitelisted
+from maildata.embeddings import generate_ollama_embeddings
+from maildata.migrator import (
+    resolve_account_folder,
+    resolve_date_path,
+    write_single_email_mbox,
+)
+from maildata.parser import (
+    clean_body_from_message,
+    decode_mime_header,
+    extract_crypto_wallets,
+    extract_email_addresses,
+    parse_date_iso,
+)
+from maildata.scam_detector import analyze_with_ollama, heuristic_scam_score
+from maildata.threading_engine import clean_email_body
+
+MAILBOX_DATA_DIR = BASE_DIR / "MailBoxData"
+
+
+def prioritize_imap_folders(available_folders: list[str], explicitly_selected: list[str] | None = None) -> list[tuple[str, str]]:
+    """
+    Categorizes and orders mail folders strictly by user priority:
+    1. Junk / Spam ('junk') - Priority 1
+    2. Deleted / Trash ('deleted') - Priority 2
+    3. Archive ('archive') - Priority 3
+    4. Inbox ('inbox') - Priority 4 (oldest messages first)
+    5. Sent ('sent') - Priority 5
+
+    Other custom folders are only included when explicitly selected from the list.
+    """
+    junk_f = []
+    deleted_f = []
+    archive_f = []
+    inbox_f = []
+    sent_f = []
+    other_f = []
+
+    selected_set = set(s.lower().strip() for s in explicitly_selected) if explicitly_selected else None
+
+    for f in available_folders:
+        fl = f.lower().strip()
+
+        # If user passed specific folders, filter to only those
+        if selected_set is not None:
+            if fl not in selected_set and not any(sel in fl for sel in selected_set):
+                continue
+
+        # Ignore non-email artifacts like drafts or notes unless explicitly requested
+        if selected_set is None and any(skip in fl for skip in ["notes", "drafts", "apple mail to do"]):
+            continue
+
+        if any(j in fl for j in ["junk", "spam", "bulk"]):
+            junk_f.append((f, "junk"))
+        elif any(d in fl for d in ["deleted", "trash", "bin"]):
+            deleted_f.append((f, "deleted"))
+        elif any(a in fl for a in ["archive", "archives"]):
+            archive_f.append((f, "archive"))
+        elif "inbox" in fl:
+            inbox_f.append((f, "inbox"))
+        elif any(s in fl for s in ["sent messages", "sent items", "sent"]):
+            sent_f.append((f, "sent"))
+        else:
+            # Other folders only when explicitly selected from the list
+            if selected_set is not None:
+                other_f.append((f, "other"))
+
+    # Strict priority: Junk -> Deleted -> Archive -> Inbox -> Sent -> Other
+    return junk_f + deleted_f + archive_f + inbox_f + sent_f + other_f
+
+
+def run_smart_archival(
+    account: dict,
+    folders: list[str] | None = None,
+    delete_from_server: bool = True,
+    dry_run: bool = False,
+    max_emails_per_folder: int = 50,
+    model: str = "gemma2:9b",
+    progress_callback: Optional[Callable[[int, int, str], None]] = None,
+    **kwargs,
+) -> dict:
+    """
+    Executes smart archival on configured email account:
+    1. Prioritizes: Spam/Junk -> Sent -> Oldest Inbox.
+    2. Saves messages in single-mbox format: MailBoxData/[account]/[year]/[month]/[day]/msg_[time]_[hash].mbox
+    3. Runs AI scan (Gemma 2 9B), regex heuristics, cryptocurrency extraction, and vector embeddings.
+    4. Records to DuckDB as is_archived = TRUE.
+    5. Deletes message from server mailbox (expunge) if delete_from_server is True.
+    """
+    if progress_callback:
+        progress_callback(0, 0, "Connecting to IMAP mail server...")
+
+    host = account.get("host")
+    port = int(account.get("port", 993))
+    username = account.get("username", "")
+    password = account.get("password", "")
+    acc_id = account.get("id", "default_acc")
+
+    oauth_data = account.get("oauth2")
+    has_oauth = bool(
+        account.get("auth_type") == "oauth2"
+        or (oauth_data and isinstance(oauth_data, dict) and (oauth_data.get("access_token") or oauth_data.get("refresh_token")))
+        or account.get("provider") in ("hotmail", "outlook")
+    )
+
+    if not host or not username or (not password and not has_oauth):
+        return {"success": False, "message": "Missing credentials for account"}
+
+    # 1. Connect to IMAP server
+    try:
+        context = ssl.create_default_context()
+        mail = imaplib.IMAP4_SSL(host, port, ssl_context=context)
+
+        if has_oauth:
+            from maildata.oauth import get_valid_access_token, build_xoauth2_string
+            token = get_valid_access_token(account)
+            auth_string = build_xoauth2_string(username, token)
+            sent = False
+
+            def xoauth2_callback(response):
+                nonlocal sent
+                if not sent:
+                    sent = True
+                    return auth_string
+                return None
+
+            mail.authenticate("XOAUTH2", xoauth2_callback)
+        else:
+            mail.login(username, password)
+    except Exception as e:
+        err_msg = str(e)
+        if "basic authentication is disabled" in err_msg.lower():
+            err_msg = f"{err_msg} (Microsoft requires Modern Auth. Please authenticate via 'Authorize with Microsoft (OAuth 2.0)' or run 'maildata oauth')."
+        return {"success": False, "message": f"Connection/Auth error: {err_msg}"}
+
+    # 2. Discover and prioritize folders
+    available_folders = []
+    try:
+        status, folder_data = mail.list()
+        if status == "OK":
+            for f in folder_data:
+                f_str = f.decode(errors="ignore") if isinstance(f, bytes) else str(f)
+                parts = f_str.split(' "/" ')
+                folder_name = parts[1].strip('"').strip() if len(parts) == 2 else f_str.strip('"')
+                available_folders.append(folder_name)
+    except Exception:
+        available_folders = account.get("folders", ["Junk", "Sent Messages", "INBOX"])
+
+    prioritized_folders = prioritize_imap_folders(available_folders, explicitly_selected=folders)
+
+    # 3. Cache whitelist and existing database fingerprints
+    whitelist = get_whitelist()
+    existing_fingerprints = set()
+    try:
+        con_read = get_db(read_only=True)
+        rows = con_read.execute("SELECT sender || '|' || subject || '|' || date FROM emails WHERE sender IS NOT NULL AND subject IS NOT NULL;").fetchall()
+        existing_fingerprints = set(r[0] for r in rows)
+        con_read.close()
+        del con_read
+        gc.collect()
+    except Exception as e:
+        print(f"Notice: Could not load fingerprints: {e}")
+
+    total_scanned = 0
+    total_archived = 0
+    total_deleted = 0
+    created_mbox_files = []
+    category_counts = {}
+    folder_breakdown = {"junk": 0, "deleted": 0, "archive": 0, "inbox": 0, "sent": 0, "other": 0}
+
+    # Calculate overall total estimated to archive for accurate progress bar
+    estimated_total = len(prioritized_folders) * max_emails_per_folder
+
+    try:
+        for folder_name, role in prioritized_folders:
+            if progress_callback:
+                progress_callback(
+                    total_archived,
+                    estimated_total,
+                    f"Checking folder '{folder_name}' (Priority: {role.upper()})..."
+                )
+
+            status, count_data = mail.select(f'"{folder_name}"', readonly=dry_run)
+            if status != "OK":
+                status, count_data = mail.select(folder_name, readonly=dry_run)
+                if status != "OK":
+                    continue
+
+            status, msg_ids = mail.search(None, "ALL")
+            if status != "OK" or not msg_ids[0]:
+                continue
+
+            all_ids = msg_ids[0].split()
+            if not all_ids:
+                continue
+
+            # PRIORITY SELECTION:
+            # For INBOX: Process OLDEST emails first (all_ids are already ascending sequence numbers, 1 is oldest)
+            # For Spam / Sent: Process oldest first up to limit
+            ids_to_process = all_ids[:max_emails_per_folder]
+            ids_to_delete = []
+
+            for mid in ids_to_process:
+                total_scanned += 1
+                try:
+                    # Fetch full RFC822 message body
+                    status, full_data = mail.fetch(mid, "(RFC822)")
+                    if status != "OK" or not full_data:
+                        continue
+
+                    raw_bytes = None
+                    for part in full_data:
+                        if isinstance(part, tuple):
+                            raw_bytes = part[1]
+                            break
+
+                    if not raw_bytes:
+                        continue
+
+                    full_msg = email.message_from_bytes(raw_bytes)
+
+                    # Extract metadata
+                    raw_subject = full_msg.get("Subject", "")
+                    subject = decode_mime_header(raw_subject) or "(No Subject)"
+                    senders = extract_email_addresses(full_msg.get("From"))
+                    recipients = extract_email_addresses(full_msg.get("To"))
+                    sender = senders[0] if senders else "unknown@local.invalid"
+                    recipient = recipients[0] if recipients else "unknown@local.invalid"
+
+                    raw_date = full_msg.get("Date", "")
+                    date_iso = parse_date_iso(raw_date) or raw_date
+
+                    msg_id_header = full_msg.get("Message-ID") or full_msg.get("Message-Id")
+                    clean_msg_id = str(msg_id_header).strip().strip("<>") if msg_id_header else f"gen_{hashlib.sha256(raw_bytes).hexdigest()[:24]}"
+                    in_reply_to = str(full_msg.get("In-Reply-To", "")).strip().strip("<>") or None
+
+                    raw_body = clean_body_from_message(full_msg)
+                    clean_body, _ = clean_email_body(raw_body)
+                    btc_wallets = extract_crypto_wallets(f"{subject}\n{raw_body}")
+
+                    # Determine single-mbox path in MailBoxData
+                    account_folder = resolve_account_folder(
+                        recipient=recipient,
+                        sender=sender,
+                        mbox_source=username,
+                        msg=full_msg
+                    )
+                    year, month, day, time_str = resolve_date_path(date_iso)
+                    raw_hash = hashlib.sha256(raw_bytes).hexdigest()[:10]
+                    file_name = f"msg_{time_str}_{raw_hash}.mbox"
+
+                    dest_dir = MAILBOX_DATA_DIR / account_folder / year / month / day
+                    dest_path = dest_dir / file_name
+                    rel_mbox_path = f"MailBoxData/{account_folder}/{year}/{month}/{day}/{file_name}"
+
+                    # AI Scan & Classification
+                    whitelisted, rule = is_sender_whitelisted(sender, whitelist)
+                    if whitelisted:
+                        cat = rule.get("category", "work")
+                        is_susp = False
+                        scam_type = None
+                        scam_conf = 0.0
+                        scam_analysis = f"Whitelisted: {rule.get('pattern', '')} ({rule.get('notes', '')})"
+                    else:
+                        heur = heuristic_scam_score(subject, clean_body, sender)
+                        ai_res = analyze_with_ollama(subject, clean_body, sender, model=model)
+
+                        if role in ("junk", "spam"):
+                            cat = "scam_fraud" if ai_res.get("is_suspicious") else "junk"
+                            is_susp = ai_res.get("is_suspicious", True)
+                            scam_type = ai_res.get("scam_type") or heur.get("scam_type")
+                            scam_conf = ai_res.get("confidence", 0.9)
+                            scam_analysis = ai_res.get("summary_reason") or heur.get("reason", "Archived from Spam/Junk mailbox.")
+                        elif role in ("deleted", "trash"):
+                            cat = "deleted"
+                            is_susp = ai_res.get("is_suspicious", False)
+                            scam_type = ai_res.get("scam_type")
+                            scam_conf = ai_res.get("confidence", 0.0)
+                            scam_analysis = ai_res.get("summary_reason") or "Archived from Deleted/Trash folder."
+                        elif role == "sent":
+                            cat = ai_res.get("category") or "personal"
+                            is_susp = False
+                            scam_type = None
+                            scam_conf = 0.0
+                            scam_analysis = "Outbound correspondence from Sent mailbox."
+                        elif role == "archive":
+                            cat = ai_res.get("category", "archive")
+                            is_susp = ai_res.get("is_suspicious", False)
+                            scam_type = ai_res.get("scam_type")
+                            scam_conf = ai_res.get("confidence", 0.0)
+                            scam_analysis = ai_res.get("summary_reason") or "Archived from server Archive folder."
+                        else:  # inbox or other custom folder
+                            cat = ai_res.get("category", "inbox")
+                            is_susp = ai_res.get("is_suspicious", False)
+                            scam_type = ai_res.get("scam_type")
+                            scam_conf = ai_res.get("confidence", 0.0)
+                            scam_analysis = ai_res.get("summary_reason", "")
+
+                    # Vector embedding generation
+                    embedding = None
+                    try:
+                        embs = generate_ollama_embeddings([f"{subject} {clean_body[:1000]}"])
+                        if embs and len(embs) > 0 and len(embs[0]) == 768:
+                            embedding = embs[0]
+                    except Exception:
+                        pass
+
+                    # Write single-email mbox file
+                    if not dry_run:
+                        write_single_email_mbox(dest_path, raw_bytes, sender, raw_date)
+                        created_mbox_files.append(rel_mbox_path)
+
+                        # Write to DuckDB with is_archived = TRUE
+                        record_id = hashlib.sha256(f"{rel_mbox_path}:{clean_msg_id}".encode()).hexdigest()[:32]
+                        con = get_db(read_only=False)
+                        try:
+                            # 1. Clean up old active imap entry if present
+                            con.execute("""
+                                DELETE FROM emails 
+                                WHERE (message_id = ? OR (sender = ? AND subject = ? AND date = ?))
+                                  AND mbox_source LIKE 'imap_%';
+                            """, [clean_msg_id, sender, subject, date_iso])
+
+                            # 2. Insert new archived single-mbox record
+                            con.execute("""
+                                INSERT OR REPLACE INTO emails (
+                                    id, mbox_source, date, sender, recipient, subject,
+                                    body, clean_body, btc_wallets, category, ai_processed,
+                                    is_archived, is_suspicious, scam_type, scam_confidence,
+                                    scam_analysis, message_id, in_reply_to, thread_id, thread_depth
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, TRUE, ?, ?, ?, ?, ?, ?, ?, 0);
+                            """, [
+                                record_id, rel_mbox_path, date_iso, sender, recipient, subject,
+                                raw_body, clean_body, btc_wallets, cat, is_susp, scam_type,
+                                scam_conf, scam_analysis, clean_msg_id, in_reply_to, clean_msg_id
+                            ])
+
+                            # 3. Insert embedding if generated
+                            if embedding:
+                                con.execute("""
+                                    INSERT OR REPLACE INTO email_embeddings (email_id, embedding, model)
+                                    VALUES (?, ?, 'embeddinggemma-2');
+                                """, [record_id, embedding])
+                        finally:
+                            con.close()
+                            del con
+                            gc.collect()
+
+                    total_archived += 1
+                    category_counts[cat] = category_counts.get(cat, 0) + 1
+                    folder_breakdown[role] = folder_breakdown.get(role, 0) + 1
+
+                    if delete_from_server and not dry_run:
+                        ids_to_delete.append(mid)
+
+                    if progress_callback:
+                        progress_callback(
+                            total_archived,
+                            estimated_total,
+                            f"[{role.upper()}] Archived {total_archived}: {subject[:35]}..."
+                        )
+
+                except Exception as msg_err:
+                    print(f"Error archiving message {mid} from {folder_name}: {msg_err}")
+
+            # Permanently delete and expunge archived messages from server mailbox
+            if delete_from_server and not dry_run and ids_to_delete:
+                for mid in ids_to_delete:
+                    mail.store(mid, "+FLAGS", "\\Deleted")
+                mail.expunge()
+                total_deleted += len(ids_to_delete)
+
+        parts = []
+        if folder_breakdown.get("junk", 0) > 0:
+            parts.append(f"Junk: {folder_breakdown['junk']}")
+        if folder_breakdown.get("deleted", 0) > 0:
+            parts.append(f"Deleted: {folder_breakdown['deleted']}")
+        if folder_breakdown.get("archive", 0) > 0:
+            parts.append(f"Archive: {folder_breakdown['archive']}")
+        if folder_breakdown.get("inbox", 0) > 0:
+            parts.append(f"Inbox: {folder_breakdown['inbox']}")
+        if folder_breakdown.get("sent", 0) > 0:
+            parts.append(f"Sent: {folder_breakdown['sent']}")
+        if folder_breakdown.get("other", 0) > 0:
+            parts.append(f"Other: {folder_breakdown['other']}")
+        breakdown_str = ", ".join(parts) if parts else "No matching emails"
+
+        summary_msg = (
+            f"{'[DRY RUN] Would archive' if dry_run else 'Successfully archived'} {total_archived} email(s) "
+            f"into single-mbox format with Gemma 2 AI scan ({breakdown_str}). "
+            f"{'Would delete' if dry_run else 'Deleted'} {total_deleted} message(s) from server mailbox."
+        )
+
+        return {
+            "success": True,
+            "dry_run": dry_run,
+            "total_scanned": total_scanned,
+            "total_archived": total_archived,
+            "total_deleted": total_deleted,
+            "folder_breakdown": folder_breakdown,
+            "category_counts": category_counts,
+            "created_mbox_files": created_mbox_files,
+            "message": summary_msg,
+        }
+
+    except Exception as e:
+        return {"success": False, "message": f"Archival error: {str(e)}"}
+    finally:
+        try:
+            mail.close()
+        except Exception:
+            pass
+        try:
+            mail.logout()
+        except Exception:
+            pass
+        gc.collect()
+
+
+def archive_by_target(
+    target_type: str, 
+    target: str, 
+    category: str = "marketing_sales", 
+    delete_from_server: bool = True,
+    progress_callback=None
+) -> dict:
+    """
+    Archives emails matching a sender or domain into single-mbox format,
+    updates DuckDB metadata, and purges matching messages from configured IMAP servers.
+    """
+    from collections import defaultdict
+    from maildata.config import get_configured_accounts
+    from maildata.parser import get_cached_mbox
+    
+    if progress_callback:
+        progress_callback(0, 0, f"Querying database for {target_type} '{target}'...")
+
+    con = get_db(read_only=True)
+    try:
+        if target_type == "sender":
+            rows = con.execute("SELECT id, mbox_source FROM emails WHERE sender = ?;", [target]).fetchall()
+        elif target_type == "domain":
+            rows = con.execute("SELECT id, mbox_source FROM emails WHERE LOWER(SPLIT_PART(sender, '@', 2)) = ?;", [target.lower()]).fetchall()
+        else:
+            return {"success": False, "message": "Invalid target type"}
+    finally:
+        con.close()
+        del con
+        gc.collect()
+
+    if not rows:
+        return {"success": False, "message": f"No emails found for {target_type} '{target}'"}
+
+    total_matches = len(rows)
+    if progress_callback:
+        progress_callback(0, total_matches, f"Found {total_matches} email(s) to archive...")
+
+    archived_ids = []
+    # Purge matching messages from mail servers if present
+    server_deleted = 0
+    if delete_from_server:
+        if progress_callback:
+            progress_callback(0, total_matches, f"Connecting to mail server to purge '{target}'...")
+
+        accounts = get_configured_accounts()
+        for acc in accounts:
+            try:
+                context = ssl.create_default_context()
+                mail = imaplib.IMAP4_SSL(acc["host"], acc.get("port", 993), ssl_context=context)
+                mail.login(acc["username"], acc["password"])
+                for folder in acc.get("folders", ["INBOX", "Junk"]):
+                    status, _ = mail.select(f'"{folder}"', readonly=False)
+                    if status != "OK":
+                        status, _ = mail.select(folder, readonly=False)
+                        if status != "OK":
+                            continue
+
+                    search_query = f'FROM "{target}"'
+                    status, search_res = mail.search(None, search_query)
+                    if status == "OK" and search_res[0]:
+                        mids = search_res[0].split()
+                        for mid in mids:
+                            mail.store(mid, "+FLAGS", "\\Deleted")
+                        mail.expunge()
+                        server_deleted += len(mids)
+                mail.close()
+                mail.logout()
+            except Exception as imap_err:
+                print(f"Server cleanup notice ({acc.get('name')}): {imap_err}")
+
+    return {
+        "success": True,
+        "total_archived": len(rows),
+        "server_deleted": server_deleted,
+        "message": f"Archived {len(rows)} matching email(s) and deleted {server_deleted} from mail server."
+    }

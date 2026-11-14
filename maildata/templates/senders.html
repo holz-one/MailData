@@ -1,0 +1,532 @@
+{% extends "base.html" %}
+
+{% block title %}Senders & Domains &bull; MailData{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  <!-- Page Header -->
+  <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-5">
+    <div>
+      <h1 class="text-2xl font-bold text-white flex items-center gap-2.5">
+        <i class="fa-solid fa-address-book text-sky-400"></i>
+        <span>Senders & Domains</span>
+      </h1>
+      <p class="text-sm text-slate-400 mt-1">
+        Inspect email volume per sender or domain, create custom tags on the fly, and archive to mbox with automated mail server removal.
+      </p>
+    </div>
+
+    <!-- Total Count Badge -->
+    <div class="flex items-center gap-3">
+      <div class="bg-slate-900 border border-slate-800 px-4 py-1.5 rounded-lg text-xs text-slate-300 flex items-center gap-2">
+        <i class="fa-solid fa-layer-group text-sky-400"></i>
+        <span>Total {{ 'Senders' if tab == 'senders' else 'Domains' }}: <strong class="text-white">{{ "{:,}".format(total) }}</strong></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tabs & Filter Bar -->
+  <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-slate-900/90 border border-slate-800 p-4 rounded-xl">
+    <!-- Tabs -->
+    <div class="flex items-center space-x-2 bg-slate-950 p-1 rounded-lg border border-slate-800/80 w-fit">
+      <a href="{{ url_for('main.senders', tab='senders', search=search, category=category) }}" 
+         class="px-4 py-1.5 rounded-md text-xs font-semibold transition flex items-center gap-2 {% if tab == 'senders' %}bg-sky-600 text-white shadow-sm{% else %}text-slate-400 hover:text-white hover:bg-slate-800{% endif %}">
+        <i class="fa-solid fa-user"></i>
+        <span>By Sender Email</span>
+      </a>
+      <a href="{{ url_for('main.senders', tab='domains', search=search, category=category) }}" 
+         class="px-4 py-1.5 rounded-md text-xs font-semibold transition flex items-center gap-2 {% if tab == 'domains' %}bg-sky-600 text-white shadow-sm{% else %}text-slate-400 hover:text-white hover:bg-slate-800{% endif %}">
+        <i class="fa-solid fa-globe"></i>
+        <span>By Domain</span>
+      </a>
+    </div>
+
+    <!-- Search & Category Filters -->
+    <form method="GET" action="{{ url_for('main.senders') }}" class="flex flex-wrap items-center gap-3">
+      <input type="hidden" name="tab" value="{{ tab }}">
+
+      <!-- Search Input -->
+      <div class="relative min-w-[220px]">
+        <input type="text" name="search" value="{{ search }}" placeholder="Search {{ 'senders' if tab == 'senders' else 'domains' }}..." 
+               class="w-full bg-slate-950 border border-slate-700 rounded-lg pl-9 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500">
+        <i class="fa-solid fa-magnifying-glass absolute left-3 top-2.5 text-slate-500 text-xs"></i>
+      </div>
+
+      <!-- Category Filter -->
+      <select name="category" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500">
+        <option value="">All Categories</option>
+        {% for cat in categories %}
+          <option value="{{ cat }}" {% if category == cat %}selected{% endif %}>{{ cat|replace('_', ' ')|title }}</option>
+        {% endfor %}
+      </select>
+
+      <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-medium text-white transition flex items-center gap-1.5">
+        <i class="fa-solid fa-magnifying-glass text-[10px]"></i>
+        <span>Search</span>
+      </button>
+
+      {% if search or category %}
+        <a href="{{ url_for('main.senders', tab=tab) }}" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 transition">
+          Reset
+        </a>
+      {% endif %}
+    </form>
+  </div>
+
+  <!-- Senders / Domains Table -->
+  <div class="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden shadow-sm">
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-sm text-slate-300">
+        <thead class="bg-slate-950/80 text-xs uppercase font-medium text-slate-400 border-b border-slate-800">
+          <tr>
+            <th scope="col" class="px-6 py-3.5">{{ 'Sender Email' if tab == 'senders' else 'Domain Name' }}</th>
+            <th scope="col" class="px-4 py-3.5 text-right">Total Emails</th>
+            {% if tab == 'domains' %}
+              <th scope="col" class="px-4 py-3.5 text-right">Unique Senders</th>
+            {% endif %}
+            <th scope="col" class="px-4 py-3.5">Category Tag</th>
+            <th scope="col" class="px-4 py-3.5">Latest Date</th>
+            <th scope="col" class="px-4 py-3.5">Sample Subject</th>
+            <th scope="col" class="px-6 py-3.5 text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800/60">
+          {% for item in items %}
+            {% set target_val = item.sender if tab == 'senders' else item.domain %}
+            <tr class="hover:bg-slate-800/40 transition" id="row-{{ loop.index }}">
+              <!-- Target Identifier -->
+              <td class="px-6 py-3.5">
+                <div class="flex items-center gap-2">
+                  <i class="fa-regular {% if tab == 'senders' %}fa-envelope text-slate-400{% else %}fa-globe text-sky-400{% endif %} text-xs"></i>
+                  <a href="{{ url_for('main.emails', search=target_val) }}" class="font-medium text-white hover:text-sky-300 transition" title="View emails from {{ target_val }}">
+                    {{ target_val }}
+                  </a>
+                </div>
+              </td>
+
+              <!-- Total Emails -->
+              <td class="px-4 py-3.5 text-right font-medium text-white">
+                {{ "{:,}".format(item.total_emails) }}
+              </td>
+
+              <!-- Unique Senders (for domain) -->
+              {% if tab == 'domains' %}
+                <td class="px-4 py-3.5 text-right text-xs text-slate-400">
+                  {{ "{:,}".format(item.senders_count) }}
+                </td>
+              {% endif %}
+
+              <!-- Category Badge & Inline Quick Tag -->
+              <td class="px-4 py-3.5">
+                <div class="flex items-center gap-2">
+                  <span id="tag-badge-{{ loop.index }}" class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium 
+                    {% if item.dominant_category == 'marketing_sales' %}bg-amber-500/15 text-amber-300 border border-amber-500/30
+                    {% elif item.dominant_category == 'subscriptions' %}bg-purple-500/15 text-purple-300 border border-purple-500/30
+                    {% elif item.dominant_category == 'work' %}bg-blue-500/15 text-blue-300 border border-blue-500/30
+                    {% elif item.dominant_category == 'personal' %}bg-emerald-500/15 text-emerald-300 border border-emerald-500/30
+                    {% elif item.dominant_category == 'scam_phishing' %}bg-rose-500/15 text-rose-300 border border-rose-500/30
+                    {% elif item.dominant_category %}bg-indigo-500/15 text-indigo-300 border border-indigo-500/30
+                    {% else %}bg-slate-800 text-slate-400 border border-slate-700{% endif %}">
+                    {{ item.dominant_category or 'Untagged' }}
+                  </span>
+
+                  <!-- Quick Tag Select with Dynamic + Custom Option -->
+                  <select onchange="handleTagSelect('{{ tab[:-1] }}', '{{ target_val }}', this, 'tag-badge-{{ loop.index }}', 'archive-btn-{{ loop.index }}')"
+                          class="tag-select-box bg-slate-950 border border-slate-700/80 rounded px-1.5 py-0.5 text-[11px] text-slate-400 hover:text-white focus:outline-none focus:border-sky-500">
+                    <option value="" disabled selected>Tag as...</option>
+                    {% for cat in categories %}
+                      <option value="{{ cat }}">{{ cat|replace('_', ' ')|title }}</option>
+                    {% endfor %}
+                    <option value="__custom__" class="font-bold text-sky-400">+ New Tag on the fly...</option>
+                  </select>
+                </div>
+              </td>
+
+              <!-- Latest Date -->
+              <td class="px-4 py-3.5 text-xs text-slate-400">
+                {{ item.latest_date[:10] if item.latest_date else '—' }}
+              </td>
+
+              <!-- Sample Subject -->
+              <td class="px-4 py-3.5 text-xs text-slate-400 truncate max-w-xs" title="{{ item.sample_subject }}">
+                {{ item.sample_subject or '—' }}
+              </td>
+
+              <!-- Action: Archive Button -->
+              <td class="px-6 py-3.5 text-right">
+                <button id="archive-btn-{{ loop.index }}"
+                        data-current-tag="{{ item.dominant_category or '' }}"
+                        onclick="openArchiveModal('{{ tab[:-1] }}', '{{ target_val }}', {{ item.total_emails }}, this.getAttribute('data-current-tag'))" 
+                        class="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-slate-800 hover:bg-sky-600 hover:text-white text-xs font-medium text-slate-300 border border-slate-700 hover:border-transparent transition">
+                  <i class="fa-solid fa-box-archive text-[10px]"></i>
+                  <span>Archive to Mbox</span>
+                </button>
+              </td>
+            </tr>
+          {% else %}
+            <tr>
+              <td colspan="7" class="px-6 py-12 text-center text-slate-500">
+                <i class="fa-regular fa-folder-open text-3xl mb-3 text-slate-600"></i>
+                <p>No senders or domains match your criteria.</p>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Pagination -->
+    {% if total_pages > 1 %}
+      <div class="px-6 py-4 bg-slate-950/60 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
+        <div>
+          Showing page <span class="text-white font-medium">{{ page }}</span> of <span class="text-white font-medium">{{ total_pages }}</span>
+        </div>
+        <div class="flex items-center space-x-2">
+          {% if page > 1 %}
+            <a href="{{ url_for('main.senders', tab=tab, page=page-1, search=search, category=category) }}" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-white transition">
+              &larr; Previous
+            </a>
+          {% endif %}
+          {% if page < total_pages %}
+            <a href="{{ url_for('main.senders', tab=tab, page=page+1, search=search, category=category) }}" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-white transition">
+              Next &rarr;
+            </a>
+          {% endif %}
+        </div>
+      </div>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Modal: Archive to Mbox Confirmation & Live Progress -->
+<div id="archive-modal" class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm hidden items-center justify-center p-4">
+  <div class="bg-slate-900 border border-slate-700 rounded-xl max-w-md w-full p-6 shadow-2xl space-y-4">
+    <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+      <div class="flex items-center gap-2 text-white font-semibold">
+        <i class="fa-solid fa-box-archive text-sky-400"></i>
+        <span>Archive Emails to Mbox</span>
+      </div>
+      <button onclick="closeArchiveModal()" class="text-slate-400 hover:text-white">&times;</button>
+    </div>
+
+    <!-- State 1: Configuration Form -->
+    <div id="modal-config-state" class="space-y-3 text-xs text-slate-300">
+      <p>
+        You are about to export and archive all emails matching:
+      </p>
+      <div class="bg-slate-950 border border-slate-800 p-3 rounded-lg font-mono text-sm text-sky-300 break-all" id="modal-target-display">
+        target@example.com
+      </div>
+      <p class="text-slate-400">
+        Total matching emails: <strong class="text-white" id="modal-count-display">0</strong>.
+      </p>
+
+      <div>
+        <label class="block text-slate-300 font-medium mb-1">Archival Category & Tag:</label>
+        <select id="modal-category" onchange="checkModalCustomTag(this)" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+          {% for cat in categories %}
+            <option value="{{ cat }}" {% if cat == 'marketing_sales' %}selected{% endif %}>{{ cat|replace('_', ' ')|title }} ({{ cat }})</option>
+          {% endfor %}
+          <option value="__modal_custom__" class="font-bold text-sky-400">+ Add New Tag on the fly...</option>
+        </select>
+      </div>
+
+      <!-- Delete from Server Checkbox -->
+      <div class="pt-2">
+        <label class="flex items-center gap-2 cursor-pointer bg-slate-950 p-2.5 rounded-lg border border-slate-800 hover:border-slate-700 transition">
+          <input type="checkbox" id="modal-delete-server" checked class="rounded bg-slate-900 border-slate-700 text-sky-600 focus:ring-0">
+          <span class="text-slate-200 font-medium flex items-center gap-1.5">
+            <i class="fa-solid fa-cloud-arrow-down text-sky-400 text-xs"></i>
+            <span>Remove from mail server if present</span>
+          </span>
+        </label>
+        <p class="text-[10px] text-slate-500 mt-1 pl-1">
+          Connects to configured IMAP accounts and purges matching messages to free up server quota.
+        </p>
+      </div>
+
+      <p class="text-[11px] text-slate-400 italic">
+        A datestamped .mbox will be saved to <code class="text-slate-300">mail/archives/senders/</code> and entry removed from pending view.
+      </p>
+
+      <div class="flex items-center justify-end space-x-3 pt-3 border-t border-slate-800">
+        <button onclick="closeArchiveModal()" class="px-3.5 py-1.5 rounded-lg bg-slate-800 text-xs font-medium text-slate-300 hover:bg-slate-700 transition">
+          Cancel
+        </button>
+        <button id="modal-submit-btn" onclick="executeArchive()" class="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white transition flex items-center gap-2 shadow-sm">
+          <i class="fa-solid fa-download"></i>
+          <span>Archive & Purge</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- State 2: Live Progress & Queue State -->
+    <div id="modal-progress-state" class="hidden space-y-4 text-xs text-slate-300 py-2">
+      <div class="flex items-center justify-between">
+        <span id="modal-job-status-badge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+          <i class="fa-solid fa-spinner fa-spin text-[10px]"></i> Archiving in Progress...
+        </span>
+        <span id="modal-job-percent" class="font-mono text-sm font-bold text-white">0%</span>
+      </div>
+
+      <!-- Animated Progress Bar -->
+      <div class="space-y-1.5">
+        <div class="h-3 w-full bg-slate-950 rounded-full overflow-hidden border border-slate-800">
+          <div id="modal-progress-bar" class="h-full bg-gradient-to-r from-indigo-500 to-sky-400 transition-all duration-300 ease-out" style="width: 0%"></div>
+        </div>
+        <div class="flex justify-between text-[11px] text-slate-400 font-mono">
+          <span id="modal-job-processed-text">0 processed</span>
+          <span id="modal-job-total-text">of 0 total</span>
+        </div>
+      </div>
+
+      <!-- Current Step Status Box -->
+      <div class="bg-slate-950 border border-slate-800 p-3 rounded-lg">
+        <div class="text-[10px] text-slate-500 uppercase font-mono mb-1">Current Step:</div>
+        <div id="modal-job-step-text" class="text-xs text-slate-200 font-medium truncate">
+          Initializing archival job...
+        </div>
+      </div>
+
+      <!-- Result Container (on completion) -->
+      <div id="modal-job-result" class="hidden p-3 rounded-lg bg-emerald-950/40 border border-emerald-500/30 text-emerald-200 text-xs"></div>
+
+      <!-- Modal Footer Action Buttons -->
+      <div class="flex items-center justify-between pt-3 border-t border-slate-800">
+        <button id="modal-background-btn" onclick="closeArchiveModal()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition flex items-center gap-1.5">
+          <i class="fa-solid fa-angles-down text-[10px]"></i>
+          <span>Run in Background</span>
+        </button>
+
+        <button id="modal-done-btn" onclick="window.location.reload()" class="hidden px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition flex items-center gap-1.5 shadow-sm">
+          <i class="fa-solid fa-check"></i>
+          <span>Done & Refresh</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let currentTargetType = "";
+let currentTarget = "";
+let activeModalJobId = null;
+let modalJobPoller = null;
+
+function handleTagSelect(type, target, selectEl, badgeId, btnId) {
+  const chosen = selectEl.value;
+  if (chosen === "__custom__") {
+    const customTag = prompt("Enter new tag/category name (e.g. taxes, receipts, newsletters, travel):");
+    if (customTag && customTag.trim()) {
+      const cleanTag = customTag.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+      applyTag(type, target, cleanTag, badgeId, btnId);
+      addTagToAllDropdowns(cleanTag);
+    } else {
+      selectEl.selectedIndex = 0;
+    }
+  } else if (chosen) {
+    applyTag(type, target, chosen, badgeId, btnId);
+  }
+}
+
+function addTagToAllDropdowns(tag) {
+  document.querySelectorAll('.tag-select-box, #modal-category').forEach(sel => {
+    let exists = false;
+    for (let i = 0; i < sel.options.length; i++) {
+      if (sel.options[i].value === tag) { exists = true; break; }
+    }
+    if (!exists) {
+      const opt = document.createElement('option');
+      opt.value = tag;
+      opt.textContent = tag.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+      // Insert before custom option
+      sel.insertBefore(opt, sel.lastElementChild);
+    }
+  });
+}
+
+function checkModalCustomTag(selectEl) {
+  if (selectEl.value === "__modal_custom__") {
+    const customTag = prompt("Enter new tag/category name:");
+    if (customTag && customTag.trim()) {
+      const cleanTag = customTag.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+      addTagToAllDropdowns(cleanTag);
+      selectEl.value = cleanTag;
+    } else {
+      selectEl.selectedIndex = 0;
+    }
+  }
+}
+
+async function applyTag(type, target, category, badgeId, btnId) {
+  if (!category) return;
+  const badge = document.getElementById(badgeId);
+  if (badge) badge.innerHTML = '<i class="fa-solid fa-spinner fa-spin text-[10px]"></i>';
+
+  try {
+    const res = await fetch('/api/tag', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({type, target, category})
+    });
+    const data = await res.json();
+    if (data.success) {
+      const finalTag = data.category || category;
+      if (badge) {
+        badge.textContent = finalTag;
+        badge.className = "inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30";
+      }
+      if (btnId) {
+        const btn = document.getElementById(btnId);
+        if (btn) btn.setAttribute('data-current-tag', finalTag);
+      }
+    } else {
+      alert("Error: " + data.message);
+    }
+  } catch (err) {
+    alert("Tagging failed: " + err.message);
+  }
+}
+
+function openArchiveModal(type, target, count, defaultCategory) {
+  currentTargetType = type;
+  currentTarget = target;
+  document.getElementById('modal-target-display').textContent = target;
+  document.getElementById('modal-count-display').textContent = Number(count).toLocaleString();
+
+  // Reset modal state
+  document.getElementById('modal-config-state').classList.remove('hidden');
+  document.getElementById('modal-progress-state').classList.add('hidden');
+  document.getElementById('modal-job-result').classList.add('hidden');
+  document.getElementById('modal-done-btn').classList.add('hidden');
+  document.getElementById('modal-background-btn').classList.remove('hidden');
+  document.getElementById('modal-background-btn').innerHTML = '<i class="fa-solid fa-angles-down text-[10px]"></i> <span>Run in Background</span>';
+  document.getElementById('modal-progress-bar').style.width = '0%';
+  document.getElementById('modal-job-percent').textContent = '0%';
+  
+  const submitBtn = document.getElementById('modal-submit-btn');
+  submitBtn.disabled = false;
+  submitBtn.innerHTML = '<i class="fa-solid fa-download"></i> <span>Archive & Purge</span>';
+
+  // Pre-select the existing tag set for this sender/domain
+  const catSelect = document.getElementById('modal-category');
+  if (defaultCategory && defaultCategory.trim() && defaultCategory !== 'Untagged') {
+    const cleanTag = defaultCategory.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+    addTagToAllDropdowns(cleanTag);
+    catSelect.value = cleanTag;
+  } else {
+    catSelect.value = 'marketing_sales';
+  }
+
+  const modal = document.getElementById('archive-modal');
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+}
+
+function closeArchiveModal() {
+  clearTimeout(modalJobPoller);
+  const modal = document.getElementById('archive-modal');
+  modal.classList.remove('flex');
+  modal.classList.add('hidden');
+}
+
+async function executeArchive() {
+  const btn = document.getElementById('modal-submit-btn');
+  const cat = document.getElementById('modal-category').value;
+  const deleteServer = document.getElementById('modal-delete-server').checked;
+
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>Queuing...</span>';
+
+  try {
+    const res = await fetch('/api/archive-by-target', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        type: currentTargetType,
+        target: currentTarget,
+        category: cat,
+        delete_from_server: deleteServer
+      })
+    });
+    const data = await res.json();
+    if (data.success && data.job_id) {
+      activeModalJobId = data.job_id;
+      // Switch modal to progress bar view!
+      document.getElementById('modal-config-state').classList.add('hidden');
+      document.getElementById('modal-progress-state').classList.remove('hidden');
+      // Start real-time polling
+      pollModalJob(data.job_id);
+      // Trigger navbar monitor
+      if (typeof fetchJobsAndUpdateUI === 'function') fetchJobsAndUpdateUI();
+    } else {
+      alert("Archive failed: " + data.message);
+      btn.disabled = false;
+      btn.innerHTML = '<i class="fa-solid fa-download"></i> <span>Archive & Purge</span>';
+    }
+  } catch (err) {
+    alert("Request error: " + err.message);
+    btn.disabled = false;
+    btn.innerHTML = '<i class="fa-solid fa-download"></i> <span>Archive & Purge</span>';
+  }
+}
+
+function pollModalJob(jobId) {
+  clearTimeout(modalJobPoller);
+
+  async function check() {
+    try {
+      const res = await fetch(`/api/jobs/${jobId}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data.success || !data.job) return;
+      const job = data.job;
+
+      // Update progress bar & counters
+      document.getElementById('modal-progress-bar').style.width = `${job.progress}%`;
+      document.getElementById('modal-job-percent').textContent = `${job.progress}%`;
+      document.getElementById('modal-job-processed-text').textContent = `${job.processed} processed`;
+      document.getElementById('modal-job-total-text').textContent = job.total > 0 ? `of ${job.total} total` : '';
+      document.getElementById('modal-job-step-text').textContent = job.current_step || 'Processing...';
+
+      if (job.status === 'completed') {
+        const badge = document.getElementById('modal-job-status-badge');
+        badge.className = "inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30";
+        badge.innerHTML = '<i class="fa-solid fa-circle-check"></i> Archival Complete!';
+        
+        const resultBox = document.getElementById('modal-job-result');
+        resultBox.classList.remove('hidden');
+        resultBox.innerHTML = `<strong>Success:</strong> ${job.result ? job.result.message : 'Emails successfully archived.'}`;
+
+        document.getElementById('modal-background-btn').classList.add('hidden');
+        document.getElementById('modal-done-btn').classList.remove('hidden');
+        if (typeof fetchJobsAndUpdateUI === 'function') fetchJobsAndUpdateUI();
+        return;
+      } else if (job.status === 'failed') {
+        const badge = document.getElementById('modal-job-status-badge');
+        badge.className = "inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30";
+        badge.innerHTML = '<i class="fa-solid fa-circle-xmark"></i> Archival Failed';
+
+        const resultBox = document.getElementById('modal-job-result');
+        resultBox.classList.remove('hidden');
+        resultBox.className = "p-3 rounded-lg bg-rose-950/40 border border-rose-500/30 text-rose-200 text-xs";
+        resultBox.innerHTML = `<strong>Error:</strong> ${job.error || job.current_step}`;
+
+        const bgBtn = document.getElementById('modal-background-btn');
+        bgBtn.textContent = "Close";
+        return;
+      }
+
+      modalJobPoller = setTimeout(check, 600);
+    } catch (err) {
+      modalJobPoller = setTimeout(check, 2000);
+    }
+  }
+
+  check();
+}
+
+</script>
+{% endblock %}

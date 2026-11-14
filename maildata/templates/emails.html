@@ -1,0 +1,268 @@
+{% extends "base.html" %}
+
+{% block title %}Email Browser &bull; MailData{% endblock %}
+
+{% block nav_container %}w-full px-4 sm:px-6 lg:px-8 2xl:px-12{% endblock %}
+{% block flash_container %}w-full px-4 sm:px-6 lg:px-8 2xl:px-12{% endblock %}
+{% block container_class %}w-full px-4 sm:px-6 lg:px-8 2xl:px-12{% endblock %}
+{% block footer_container %}w-full px-4 sm:px-6 lg:px-8 2xl:px-12{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  <!-- Page Header & Status Segment Controls -->
+  <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-5 shadow-sm space-y-4">
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <div>
+        <h1 class="text-xl font-bold text-white flex items-center gap-2">
+          <i class="fa-solid fa-inbox text-indigo-400"></i>
+          <span>Email Browser</span>
+          <span class="text-xs bg-slate-800 text-slate-300 px-2.5 py-0.5 rounded-full font-mono">{{ "{:,}".format(total) }} displayed</span>
+        </h1>
+        <p class="text-xs text-slate-400 mt-1">Browse, filter, and inspect email messages across active mailboxes and archives</p>
+      </div>
+
+      <!-- Quick Reset Link if filtered -->
+      <div class="flex items-center gap-3">
+        {% if year or month or day %}
+        <span class="text-xs bg-sky-950/60 border border-sky-500/30 text-sky-300 px-2.5 py-1 rounded-lg flex items-center gap-1.5 font-mono">
+          <i class="fa-solid fa-calendar text-[11px] text-sky-400"></i>
+          <span>{{ year }}{% if month %}-{{ month }}{% endif %}{% if day %}-{{ day }}{% endif %}</span>
+          <a href="{{ url_for('main.emails', search=search, source=source, category=category, status=status) }}" class="text-sky-400 hover:text-white ml-1">&times;</a>
+        </span>
+        {% endif %}
+        {% if search or source or category or has_wallets or status != 'all' or year %}
+        <a href="{{ url_for('main.emails') }}" class="text-xs text-indigo-400 hover:text-indigo-300 font-medium self-start md:self-auto flex items-center gap-1">
+          <i class="fa-solid fa-filter-circle-xmark"></i>
+          <span>Reset Filters</span>
+        </a>
+        {% endif %}
+        <button type="button" onclick="openAiRescanModal()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-purple-950/60 border border-purple-500/30 text-purple-300 hover:bg-purple-900/60 transition flex items-center gap-1.5">
+          <i class="fa-solid fa-wand-magic-sparkles text-purple-400"></i>
+          <span>AI Rescan</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Status Tabs (All vs Scams & Threats) -->
+    <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800/80">
+      <a href="{{ url_for('main.emails', status='all', search=search, source=source, category=category, has_wallets='1' if has_wallets else '') }}" 
+         class="px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5 {% if status == 'all' or not status %}bg-indigo-600 text-white shadow-sm{% else %}bg-slate-950 hover:bg-slate-800 text-slate-300 border border-slate-800{% endif %}">
+        <i class="fa-solid fa-layer-group text-[11px]"></i>
+        <span>All Messages</span>
+        <span class="ml-1 px-1.5 py-0.2 rounded text-[10px] {% if status == 'all' or not status %}bg-indigo-500/50 text-white{% else %}bg-slate-800 text-slate-400{% endif %} font-mono">
+          {{ "{:,}".format(status_counts.total) }}
+        </span>
+      </a>
+
+      <a href="{{ url_for('main.emails', status='scam', search=search, source=source, category=category, has_wallets='1' if has_wallets else '') }}" 
+         class="px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5 {% if status == 'scam' or status == 'suspicious' %}bg-rose-600 text-white shadow-sm{% else %}bg-slate-950 hover:bg-slate-800 text-rose-300 border border-rose-900/60{% endif %}">
+        <i class="fa-solid fa-shield-virus text-[11px] text-rose-300"></i>
+        <span>Scams & Threats</span>
+        <span class="ml-1 px-1.5 py-0.2 rounded text-[10px] {% if status == 'scam' or status == 'suspicious' %}bg-rose-500/50 text-white{% else %}bg-rose-950/80 text-rose-300{% endif %} font-mono">
+          {{ "{:,}".format(status_counts.suspicious) }}
+        </span>
+      </a>
+    </div>
+
+    <!-- Filters Form -->
+    <form action="{{ url_for('main.emails') }}" method="GET" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-2">
+      <input type="hidden" name="status" value="{{ status }}">
+      {% if year %}<input type="hidden" name="year" value="{{ year }}">{% endif %}
+      {% if month %}<input type="hidden" name="month" value="{{ month }}">{% endif %}
+      {% if day %}<input type="hidden" name="day" value="{{ day }}">{% endif %}
+
+      <!-- Search Input -->
+      <div class="lg:col-span-2">
+        <label class="block text-[11px] font-medium text-slate-400 mb-1">Keyword Search</label>
+        <div class="relative">
+          <input type="text" name="search" value="{{ search }}" placeholder="Subject, sender, or content..." 
+                 class="w-full bg-slate-950 border border-slate-700 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500">
+          <i class="fa-solid fa-magnifying-glass absolute left-2.5 top-2 text-slate-500 text-xs"></i>
+        </div>
+      </div>
+
+      <!-- Source Filter -->
+      <div>
+        <label class="block text-[11px] font-medium text-slate-400 mb-1">Mailbox / Source</label>
+        <select name="source" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500 truncate">
+          <option value="">All Mailboxes</option>
+          {% for s in all_sources %}
+            <option value="{{ s }}" {% if source == s %}selected{% endif %}>{{ s }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <!-- Category Filter -->
+      <div>
+        <label class="block text-[11px] font-medium text-slate-400 mb-1">Category Tag</label>
+        <select name="category" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500">
+          <option value="">All Categories</option>
+          {% for cat in categories %}
+            <option value="{{ cat }}" {% if category == cat %}selected{% endif %}>{{ cat }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <!-- Crypto Wallets Toggle & Submit Button -->
+      <div class="flex items-center gap-3 sm:pt-4 sm:col-span-2 lg:col-span-1">
+        <label class="inline-flex items-center cursor-pointer">
+          <input type="checkbox" name="has_wallets" value="1" {% if has_wallets %}checked{% endif %} class="rounded bg-slate-950 border-slate-700 text-indigo-600 focus:ring-0">
+          <span class="ml-1.5 text-xs font-medium text-amber-300 flex items-center gap-1">
+            <i class="fa-brands fa-bitcoin"></i> Wallets
+          </span>
+        </label>
+        <button type="submit" class="flex-1 bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs py-1.5 px-3 rounded-lg transition shadow-sm">
+          Filter
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Emails Table -->
+  <div class="bg-slate-900/60 border border-slate-800 rounded-xl shadow-sm overflow-hidden w-full">
+    <div class="w-full">
+      <table class="w-full table-fixed text-left text-xs text-slate-300">
+        <thead class="text-slate-400 border-b border-slate-800 bg-slate-950/60 uppercase font-mono text-[11px]">
+          <tr>
+            <th class="py-3 px-4 w-32 sm:w-36 whitespace-nowrap">Date</th>
+            <th class="py-3 px-4 w-44 sm:w-56 md:w-64">Sender & Recipient</th>
+            <th class="py-3 px-4">Subject & Snippet</th>
+            <th class="py-3 px-4 text-right w-32 whitespace-nowrap">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800/60">
+          {% for em in emails %}
+          <tr class="hover:bg-slate-800/40 transition">
+            <!-- Date -->
+            <td class="py-3.5 px-4 font-mono text-slate-400 whitespace-nowrap align-top w-32 sm:w-36">
+              {{ em.date[:16] if em.date else '-' }}
+            </td>
+
+            <!-- Sender & Recipient -->
+            <td class="py-3.5 px-4 font-medium text-slate-200 align-top w-44 sm:w-56 md:w-64 break-words">
+              <div class="break-words leading-snug">{{ em.sender }}</div>
+              {% if em.recipient %}
+              <div class="text-[10px] text-slate-500 break-words mt-0.5 leading-snug">to: {{ em.recipient }}</div>
+              {% endif %}
+            </td>
+
+            <!-- Subject & Snippet (Wrapping naturally with table-fixed) -->
+            <td class="py-3.5 px-4 align-top break-words min-w-0">
+              <div class="space-y-1.5">
+                <div class="flex items-start gap-2 flex-wrap">
+                  <a href="{{ url_for('main.email_detail', email_id=em.id) }}" class="font-semibold text-slate-100 hover:text-indigo-400 text-sm leading-snug break-words whitespace-normal">
+                    {{ em.subject or '(No subject)' }}
+                  </a>
+                  <button type="button"
+                          onclick="openMboxModal(this)"
+                          data-id="{{ em.id }}"
+                          data-source="{{ em.mbox_source }}"
+                          data-date="{{ em.date }}"
+                          data-sender="{{ em.sender|e }}"
+                          data-subject="{{ (em.subject or '')|e }}"
+                          data-message-id="{{ em.message_id or '' }}"
+                          data-thread-id="{{ em.thread_id or '' }}"
+                          data-thread-depth="{{ em.thread_depth or 0 }}"
+                          title="View Mbox Metadata & Headers"
+                          class="text-sky-400 hover:text-sky-300 transition p-0.5 hover:bg-slate-800 rounded"
+                          aria-label="View Metadata">
+                    <i class="fa-solid fa-circle-info text-xs"></i>
+                  </button>
+                  {% if em.thread_depth and em.thread_depth > 0 %}
+                    <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-violet-500/20 text-violet-300 border border-violet-500/30 shrink-0" title="Reply in conversation thread (level {{ em.thread_depth }})">
+                      <i class="fa-solid fa-reply text-[8px]"></i> Reply
+                    </span>
+                  {% elif em.thread_id %}
+                    <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700 shrink-0" title="Conversation thread root">
+                      <i class="fa-solid fa-comments text-[8px]"></i> Thread
+                    </span>
+                  {% endif %}
+                  {% if em.is_suspicious %}
+                    <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30 shrink-0">
+                      <i class="fa-solid fa-triangle-exclamation text-[9px]"></i> {{ em.scam_type or 'Suspicious' }}
+                    </span>
+                  {% elif em.category %}
+                    <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 shrink-0">
+                      {{ em.category }}
+                    </span>
+                  {% endif %}
+                  {% if em.btc_wallets and em.btc_wallets|length > 0 %}
+                    <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30 shrink-0">
+                      <i class="fa-brands fa-bitcoin mr-1"></i> {{ em.btc_wallets|length }} Crypto Wallet(s)
+                    </span>
+                  {% endif %}
+                </div>
+
+                {% if em.body_snippet %}
+                <div class="text-slate-400 text-xs leading-relaxed font-sans break-words whitespace-normal">
+                  {{ em.body_snippet }}
+                </div>
+                {% endif %}
+              </div>
+            </td>
+
+            <!-- Action Buttons (View + Info Modal) -->
+            <td class="py-3.5 px-4 text-right align-top w-32 shrink-0 whitespace-nowrap">
+              <div class="inline-flex items-center gap-2 justify-end">
+                <button type="button"
+                        onclick="openMboxModal(this)"
+                        data-id="{{ em.id }}"
+                        data-source="{{ em.mbox_source }}"
+                        data-date="{{ em.date }}"
+                        data-sender="{{ em.sender|e }}"
+                        data-subject="{{ (em.subject or '')|e }}"
+                        data-message-id="{{ em.message_id or '' }}"
+                        data-thread-id="{{ em.thread_id or '' }}"
+                        data-thread-depth="{{ em.thread_depth or 0 }}"
+                        title="View Mbox Metadata & File Details"
+                        class="p-1.5 rounded-lg bg-slate-800 hover:bg-sky-950/60 text-slate-300 hover:text-sky-300 border border-slate-700 hover:border-sky-500/40 transition text-xs shadow-xs group"
+                        aria-label="Mbox Info">
+                  <i class="fa-solid fa-circle-info text-sm group-hover:scale-110 transition-transform text-sky-400"></i>
+                </button>
+                <a href="{{ url_for('main.email_detail', email_id=em.id) }}" 
+                   title="View Full Email Message"
+                   class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs border border-indigo-500/40 transition shadow-sm">
+                  <i class="fa-regular fa-envelope-open text-[11px]"></i>
+                  <span>View</span>
+                </a>
+              </div>
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="4" class="py-12 text-center text-slate-500">
+              <i class="fa-regular fa-folder-open text-3xl mb-2 block"></i>
+              No emails matching your filter criteria.
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Pagination Controls -->
+    {% if total_pages > 1 %}
+    <div class="px-4 py-3 border-t border-slate-800 flex items-center justify-between text-xs bg-slate-950/40">
+      <div class="text-slate-400">
+        Page <span class="font-semibold text-white">{{ page }}</span> of <span class="font-semibold text-white">{{ total_pages }}</span>
+      </div>
+      <div class="flex items-center space-x-2">
+        {% if page > 1 %}
+        <a href="{{ url_for('main.emails', page=page-1, per_page=per_page, status=status, search=search, source=source, category=category, has_wallets='1' if has_wallets else '') }}" 
+           class="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-white rounded font-medium transition">
+          &larr; Previous
+        </a>
+        {% endif %}
+        
+        {% if page < total_pages %}
+        <a href="{{ url_for('main.emails', page=page+1, per_page=per_page, status=status, search=search, source=source, category=category, has_wallets='1' if has_wallets else '') }}" 
+           class="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-white rounded font-medium transition">
+          Next &rarr;
+        </a>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

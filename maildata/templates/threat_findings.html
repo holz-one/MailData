@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+
+{% block title %}Threat Hunting Intelligence &bull; MailData{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  <!-- Page Header -->
+  <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-5">
+    <div>
+      <h1 class="text-2xl font-bold text-white flex items-center gap-2.5">
+        <i class="fa-solid fa-shield-virus text-rose-400"></i>
+        <span>Threat Hunting Intelligence</span>
+      </h1>
+      <p class="text-sm text-slate-400 mt-1">
+        Comprehensive threat detections across *.mbox files identified by the Threat Hunting Agent.
+      </p>
+    </div>
+
+    <div class="flex items-center gap-3">
+      <div class="bg-slate-900 border border-slate-800 px-4 py-2 rounded-xl text-center shadow-sm">
+        <span class="text-xs text-slate-400 block">Threats Detected</span>
+        <strong class="text-rose-400 text-base">{{ findings|length }}</strong>
+      </div>
+      <button onclick="triggerAgentsModal()" class="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-semibold transition flex items-center gap-2 shadow-sm">
+        <i class="fa-solid fa-shield-halved text-[11px]"></i>
+        <span>Scan Threats</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Threat Findings List -->
+  {% if findings and findings|length > 0 %}
+  <div class="grid grid-cols-1 gap-4">
+    {% for f in findings %}
+    <div class="bg-slate-900/80 border {% if f.risk_level == 'CRITICAL' %}border-rose-500/60 bg-rose-950/10{% elif f.risk_level == 'HIGH' %}border-rose-500/40{% else %}border-amber-500/40{% endif %} rounded-xl p-5 shadow-sm space-y-3">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
+        <div class="flex items-center gap-2 min-w-0">
+          <i class="fa-solid fa-triangle-exclamation {% if f.risk_level == 'CRITICAL' %}text-rose-500{% elif f.risk_level == 'HIGH' %}text-rose-400{% else %}text-amber-400{% endif %}"></i>
+          <h2 class="text-base font-semibold text-white truncate" title="{{ f.subject }}">{{ f.subject or '(No subject)' }}</h2>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <span class="text-[10px] font-mono uppercase px-2 py-0.5 rounded font-bold {% if f.risk_level == 'CRITICAL' %}bg-rose-500/30 text-rose-200 border border-rose-500/50{% elif f.risk_level == 'HIGH' %}bg-rose-500/20 text-rose-300 border border-rose-500/30{% else %}bg-amber-500/20 text-amber-300 border border-amber-500/30{% endif %}">
+            {{ f.risk_level }} RISK
+          </span>
+          <span class="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+            {{ f.threat_type }}
+          </span>
+        </div>
+      </div>
+
+      <!-- Sender & Date -->
+      <div class="text-xs text-slate-400 flex items-center justify-between flex-wrap gap-2">
+        <div>From: <strong class="text-slate-200">{{ f.sender }}</strong></div>
+        <div class="font-mono">{{ f.date }}</div>
+      </div>
+
+      <!-- Threat Summary -->
+      <p class="text-xs text-slate-200 leading-relaxed">{{ f.summary }}</p>
+
+      {% if f.indicators and f.indicators|length > 0 %}
+      <div class="bg-slate-950 p-3 rounded-lg border border-slate-800/80 text-xs text-slate-300">
+        <span class="font-semibold text-rose-300 text-[11px] uppercase tracking-wider block mb-1.5">Specific Threat Indicators:</span>
+        <ul class="space-y-1">
+          {% for ind in f.indicators %}
+          <li class="flex items-start gap-2">
+            <span class="text-rose-400">&bull;</span>
+            <span>{{ ind }}</span>
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+
+      <!-- Footer & Detail Link -->
+      <div class="flex items-center justify-between pt-2 border-t border-slate-800/60 text-xs">
+        <span class="font-mono text-slate-500 text-[11px]">Confidence: {{ (f.confidence * 100)|round|int }}%</span>
+        <a href="{{ url_for('main.email_detail', email_id=f.email_id) }}" class="text-indigo-400 hover:text-indigo-300 font-medium flex items-center gap-1">
+          <span>View Email Details</span>
+          <i class="fa-solid fa-arrow-right text-[10px]"></i>
+        </a>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="p-12 text-center bg-slate-900/40 border border-slate-800 rounded-xl text-slate-400">
+    <i class="fa-solid fa-shield-check text-4xl mb-3 text-emerald-400 block"></i>
+    <h3 class="text-base font-semibold text-white">No Security Threats Recorded</h3>
+    <p class="text-xs text-slate-400 mt-1 max-w-md mx-auto">
+      Run the Comprehensive Threat Hunting Agent to scan *.mbox files for credential phishing, extortion blackmail, fake invoice scams, and malicious attachments.
+    </p>
+    <div class="mt-4">
+      <button onclick="triggerAgentsModal()" class="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-semibold transition">
+        Run Threat Scanner Now
+      </button>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

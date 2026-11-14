@@ -1,0 +1,259 @@
+{% extends "base.html" %}
+
+{% block title %}Sender & Domain Whitelist &bull; MailData{% endblock %}
+
+{% block content %}
+<div class="space-y-6 max-w-6xl mx-auto">
+  <!-- Top Header Banner -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-slate-800">
+    <div>
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-lg bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center">
+          <i class="fa-solid fa-shield-halved text-lg"></i>
+        </div>
+        <div>
+          <h1 class="text-xl font-bold text-white tracking-tight">Trusted Senders & Whitelist</h1>
+          <p class="text-xs text-slate-400 mt-0.5">
+            Shield legitimate contacts, lawyers, family, and newsletters from fraud/threat false positives.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Apply Whitelist Action -->
+    <div class="flex items-center gap-3">
+      <button onclick="applyWhitelistToDb()" id="btnApplyWhitelist"
+              class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs rounded-lg transition flex items-center gap-2 shadow-sm">
+        <i class="fa-solid fa-wand-magic-sparkles text-xs"></i>
+        <span>Apply Whitelist to Database</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Metric Badges -->
+  <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+    <div class="bg-slate-900/60 border border-slate-800 p-4 rounded-xl">
+      <div class="text-xs text-slate-400 font-medium">Total Whitelist Rules</div>
+      <div class="text-2xl font-bold text-white mt-1 font-mono" id="metricTotalRules">{{ rules|length }}</div>
+    </div>
+    <div class="bg-slate-900/60 border border-slate-800 p-4 rounded-xl">
+      <div class="text-xs text-slate-400 font-medium">Domain Rules</div>
+      <div class="text-2xl font-bold text-emerald-400 mt-1 font-mono">
+        {{ rules|selectattr("type", "equalto", "domain")|list|length }}
+      </div>
+    </div>
+    <div class="bg-slate-900/60 border border-slate-800 p-4 rounded-xl">
+      <div class="text-xs text-slate-400 font-medium">Specific Email Rules</div>
+      <div class="text-2xl font-bold text-sky-400 mt-1 font-mono">
+        {{ rules|selectattr("type", "equalto", "email")|list|length }}
+      </div>
+    </div>
+    <div class="bg-slate-900/60 border border-slate-800 p-4 rounded-xl">
+      <div class="text-xs text-slate-400 font-medium">Wildcard Patterns</div>
+      <div class="text-2xl font-bold text-indigo-400 mt-1 font-mono">
+        {{ rules|selectattr("type", "equalto", "wildcard")|list|length }}
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Whitelist Rule Card -->
+  <div class="bg-slate-900/70 border border-slate-800 rounded-xl p-5 shadow-sm">
+    <div class="flex items-center gap-2 font-semibold text-sm text-white mb-3">
+      <i class="fa-solid fa-plus-circle text-emerald-400"></i>
+      <span>Add New Whitelist Rule</span>
+    </div>
+
+    <form id="addRuleForm" onsubmit="submitNewRule(event)" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div>
+        <label class="block text-[11px] font-medium text-slate-400 mb-1">Pattern / Address / Domain</label>
+        <input type="text" id="rulePattern" required placeholder="e.g. *@mahdilaw.com or bholz@*" 
+               class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 font-mono">
+      </div>
+
+      <div>
+        <label class="block text-[11px] font-medium text-slate-400 mb-1">Match Type</label>
+        <select id="ruleType" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500">
+          <option value="domain">Domain (*@domain.com)</option>
+          <option value="email">Exact Email (user@domain.com)</option>
+          <option value="wildcard">Wildcard Pattern (prefix*)</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-[11px] font-medium text-slate-400 mb-1">Assign Category</label>
+        <select id="ruleCategory" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500">
+          <option value="work">work</option>
+          <option value="personal">personal</option>
+          <option value="subscriptions">subscriptions</option>
+          <option value="receipts">receipts</option>
+          <option value="newsletters">newsletters</option>
+          <option value="education">education</option>
+          <option value="finance">finance</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-[11px] font-medium text-slate-400 mb-1">Notes / Description</label>
+        <div class="flex gap-2">
+          <input type="text" id="ruleNotes" placeholder="e.g. Immigration lawyer, Mom" 
+                 class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500">
+          <button type="submit" id="btnSubmitRule" 
+                  class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-4 py-1.5 rounded-lg transition shrink-0 shadow-sm">
+            Add
+          </button>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  <!-- Whitelist Rules Table -->
+  <div class="bg-slate-900/60 border border-slate-800 rounded-xl shadow-sm overflow-hidden">
+    <div class="p-4 border-b border-slate-800 bg-slate-950/60 flex items-center justify-between">
+      <div class="flex items-center gap-2">
+        <i class="fa-solid fa-list-check text-slate-400"></i>
+        <h2 class="font-semibold text-sm text-white">Active Whitelist Rules ({{ rules|length }})</h2>
+      </div>
+      <span class="text-xs text-slate-400">Whitelisted senders bypass heuristic alarms and LLM threat scanning</span>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-xs text-slate-300">
+        <thead class="text-slate-400 border-b border-slate-800 bg-slate-950/40 uppercase font-mono text-[11px]">
+          <tr>
+            <th class="py-3 px-4">Pattern</th>
+            <th class="py-3 px-4">Type</th>
+            <th class="py-3 px-4">Assigned Category</th>
+            <th class="py-3 px-4">Notes / Purpose</th>
+            <th class="py-3 px-4 text-right">Action</th>
+          </tr>
+        </thead>
+        <tbody id="whitelistTableBody" class="divide-y divide-slate-800/60 font-sans">
+          {% for r in rules %}
+          <tr id="rule-row-{{ r.id }}" class="hover:bg-slate-800/40 transition">
+            <td class="py-3 px-4 font-mono text-emerald-300 font-semibold text-xs">{{ r.pattern }}</td>
+            <td class="py-3 px-4">
+              {% if r.type == 'domain' %}
+                <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">Domain</span>
+              {% elif r.type == 'email' %}
+                <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-sky-500/20 text-sky-300 border border-sky-500/30">Exact Email</span>
+              {% else %}
+                <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">Wildcard</span>
+              {% endif %}
+            </td>
+            <td class="py-3 px-4">
+              <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                {{ r.category }}
+              </span>
+            </td>
+            <td class="py-3 px-4 text-slate-300 text-xs">{{ r.notes or '-' }}</td>
+            <td class="py-3 px-4 text-right">
+              <button onclick="deleteRule('{{ r.id }}', '{{ r.pattern }}')" 
+                      class="text-slate-400 hover:text-rose-400 transition p-1 text-xs" title="Delete rule">
+                <i class="fa-regular fa-trash-can"></i>
+              </button>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Whitelist Rules Guide Card -->
+  <div class="bg-slate-900/40 border border-slate-800/80 rounded-xl p-5 text-xs text-slate-400 space-y-2">
+    <div class="font-semibold text-slate-300 flex items-center gap-1.5">
+      <i class="fa-solid fa-circle-info text-indigo-400"></i>
+      <span>How Whitelisting Protects Your Mailbox</span>
+    </div>
+    <ul class="list-disc list-inside space-y-1 text-slate-400 ml-1">
+      <li><strong>Domain Rules (`*@domain.com`):</strong> Automatically shields any incoming or sent email involving that entire domain (e.g. `*@mahdilaw.com` protects all lawyers and staff from that practice).</li>
+      <li><strong>Exact Email Rules (`user@domain.com`):</strong> Targets specific trusted personal or family addresses.</li>
+      <li><strong>Wildcard Patterns (`bholz@*`):</strong> Matches senders across multiple email providers (e.g. hotmail, rogers, bell).</li>
+      <li><strong>Instant False Positive Clearing:</strong> Whenever a rule is created or when you click "Apply Whitelist", MailData automatically unflags matching emails currently marked as suspicious and resets their category.</li>
+    </ul>
+  </div>
+</div>
+
+<script>
+async function submitNewRule(e) {
+  e.preventDefault();
+  const pattern = document.getElementById('rulePattern').value.trim();
+  const type = document.getElementById('ruleType').value;
+  const category = document.getElementById('ruleCategory').value;
+  const notes = document.getElementById('ruleNotes').value.trim();
+  const btn = document.getElementById('btnSubmitRule');
+
+  if (!pattern) return;
+
+  btn.disabled = true;
+  btn.innerText = "Adding...";
+
+  try {
+    const res = await fetch("{{ url_for('main.api_add_whitelist') }}", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pattern, type, category, notes, apply: 1 })
+    });
+    const data = await res.json();
+    if (data.success) {
+      let msg = `Added whitelist rule '${pattern}'.`;
+      if (data.apply_result && data.apply_result.unflagged_count > 0) {
+        msg += ` Cleared ${data.apply_result.unflagged_count} matching false positives!`;
+      }
+      alert(msg);
+      window.location.reload();
+    } else {
+      alert("Error: " + (data.error || "Failed to add rule"));
+    }
+  } catch (err) {
+    alert("Request error: " + err);
+  } finally {
+    btn.disabled = false;
+    btn.innerText = "Add";
+  }
+}
+
+async function deleteRule(ruleId, pattern) {
+  if (!confirm(`Delete whitelist rule '${pattern}'?`)) return;
+
+  try {
+    const res = await fetch(`{{ url_for('main.whitelist_page') }}/../api/whitelist/${ruleId}`, {
+      method: "DELETE"
+    });
+    const data = await res.json();
+    if (data.success) {
+      const row = document.getElementById(`rule-row-${ruleId}`);
+      if (row) row.remove();
+    } else {
+      alert("Failed to delete rule");
+    }
+  } catch (err) {
+    alert("Error deleting rule: " + err);
+  }
+}
+
+async function applyWhitelistToDb() {
+  const btn = document.getElementById('btnApplyWhitelist');
+  btn.disabled = true;
+  btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-xs"></i><span>Scanning & Unflagging...</span>`;
+
+  try {
+    const res = await fetch("{{ url_for('main.api_apply_whitelist') }}", {
+      method: "POST"
+    });
+    const data = await res.json();
+    if (data.success) {
+      alert(`Whitelist Applied Successfully!\n\nCleared ${data.result.unflagged_count} false positive emails.\nRemaining suspicious emails: ${data.result.remaining_suspicious}`);
+      window.location.reload();
+    } else {
+      alert("Failed to apply whitelist.");
+    }
+  } catch (err) {
+    alert("Error applying whitelist: " + err);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = `<i class="fa-solid fa-wand-magic-sparkles text-xs"></i><span>Apply Whitelist to Database</span>`;
+  }
+}
+</script>
+{% endblock %}

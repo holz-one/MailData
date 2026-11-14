@@ -1,0 +1,1212 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full bg-slate-900 text-slate-100">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}MailData Intelligence{% endblock %}</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- FontAwesome CDN -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              50: '#eef2ff',
+              500: '#6366f1',
+              600: '#4f46e5',
+              700: '#4338ca',
+            }
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="h-full flex flex-col font-sans antialiased bg-slate-950 text-slate-200 overflow-x-hidden">
+  <!-- Top Navigation Bar -->
+  <nav class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-50">
+    <div class="{% block nav_container %}max-w-7xl{% endblock %} mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="flex items-center justify-between h-16">
+        <div class="flex items-center space-x-3">
+          <a href="{{ url_for('main.index') }}" class="flex items-center space-x-2 text-indigo-400 font-bold text-xl tracking-wide hover:text-indigo-300 transition">
+            <i class="fa-solid fa-envelope-open-text text-2xl text-indigo-500"></i>
+            <span>MailData</span>
+            <span class="text-xs bg-indigo-500/20 text-indigo-300 px-2 py-0.5 rounded-full border border-indigo-500/30">DuckDB</span>
+          </a>
+        </div>
+
+        <div class="flex items-center gap-1 sm:gap-1.5">
+          <a href="{{ url_for('main.dashboard') }}" class="flex flex-col items-center justify-center px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition group" title="Dashboard">
+            <i class="fa-solid fa-chart-pie text-sm text-slate-400 group-hover:text-indigo-400 mb-0.5 transition"></i>
+            <span>Dashboard</span>
+          </a>
+          <a href="{{ url_for('main.mailboxes') }}" class="flex flex-col items-center justify-center px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition group" title="Mailboxes">
+            <i class="fa-solid fa-box-archive text-sm text-indigo-400 group-hover:text-indigo-300 mb-0.5 transition"></i>
+            <span>Mailboxes</span>
+          </a>
+          <a href="{{ url_for('main.emails') }}" class="flex flex-col items-center justify-center px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition group" title="Emails">
+            <i class="fa-solid fa-inbox text-sm text-slate-400 group-hover:text-indigo-400 mb-0.5 transition"></i>
+            <span>Emails</span>
+          </a>
+          <a href="{{ url_for('main.intelligence_threads') }}" class="flex flex-col items-center justify-center px-2 py-1 rounded-lg text-[11px] font-medium text-indigo-300 hover:text-white hover:bg-slate-800 transition group" title="Conversation Thread Summaries">
+            <i class="fa-solid fa-comments text-sm text-indigo-400 group-hover:text-indigo-300 mb-0.5 transition"></i>
+            <span>Threads</span>
+          </a>
+          <a href="{{ url_for('main.intelligence_threats') }}" class="flex flex-col items-center justify-center px-2 py-1 rounded-lg text-[11px] font-medium text-rose-300 hover:text-rose-200 hover:bg-rose-950/40 transition group" title="Threat Hunting Intelligence">
+            <i class="fa-solid fa-shield-virus text-sm text-rose-400 group-hover:text-rose-300 mb-0.5 transition"></i>
+            <span>Threats</span>
+          </a>
+          <a href="{{ url_for('main.timeline') }}" class="flex flex-col items-center justify-center px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition group" title="Timeline">
+            <i class="fa-solid fa-calendar-days text-sm text-sky-400 group-hover:text-sky-300 mb-0.5 transition"></i>
+            <span>Timeline</span>
+          </a>
+          <a href="{{ url_for('main.categories') }}" class="flex flex-col items-center justify-center px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition group" title="Categories">
+            <i class="fa-solid fa-folder-tree text-sm text-purple-400 group-hover:text-purple-300 mb-0.5 transition"></i>
+            <span>Categories</span>
+          </a>
+          <a href="{{ url_for('search.search_page') }}" class="flex flex-col items-center justify-center px-2 py-1 rounded-lg text-[11px] font-medium text-indigo-300 hover:text-white hover:bg-indigo-950/60 transition group" title="Semantic Search">
+            <i class="fa-solid fa-bolt text-sm text-indigo-400 group-hover:text-indigo-300 mb-0.5 transition"></i>
+            <span>Search</span>
+          </a>
+          <a href="{{ url_for('main.intelligence') }}" class="flex flex-col items-center justify-center px-2 py-1 rounded-lg text-[11px] font-medium text-amber-300 hover:text-amber-200 hover:bg-amber-950/40 transition group" title="Crypto Intelligence">
+            <i class="fa-brands fa-bitcoin text-sm text-amber-400 group-hover:text-amber-300 mb-0.5 transition"></i>
+            <span>Crypto Intel</span>
+          </a>
+          <a href="{{ url_for('main.whitelist_page') }}" class="flex flex-col items-center justify-center px-2 py-1 rounded-lg text-[11px] font-medium text-emerald-300 hover:text-emerald-200 hover:bg-emerald-950/40 transition group" title="Whitelist Rules">
+            <i class="fa-solid fa-shield-halved text-sm text-emerald-400 group-hover:text-emerald-300 mb-0.5 transition"></i>
+            <span>Whitelist</span>
+          </a>
+          <a href="{{ url_for('accounts.accounts_page') }}" class="flex flex-col items-center justify-center px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition group" title="Account Settings">
+            <i class="fa-solid fa-users-gear text-sm text-slate-400 group-hover:text-indigo-400 mb-0.5 transition"></i>
+            <span>Accounts</span>
+          </a>
+          <!-- AI Gemma 2 Rescan Navbar Button -->
+          <button onclick="openAiRescanModal()" 
+                  class="flex flex-col items-center justify-center px-2 py-1 rounded-lg text-[11px] font-medium text-purple-300 hover:text-purple-200 hover:bg-purple-950/50 transition group"
+                  title="Rescan emails through local Gemma 2 9B model">
+            <i class="fa-solid fa-wand-magic-sparkles text-sm text-purple-400 group-hover:text-purple-300 mb-0.5 transition"></i>
+            <span>AI Rescan</span>
+          </button>
+          <!-- Job Queue Navbar Button -->
+          <button id="nav-jobs-btn" onclick="toggleJobDrawer()" 
+                  class="flex flex-col items-center justify-center px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition group relative"
+                  title="Background Jobs">
+            <i id="nav-jobs-icon" class="fa-solid fa-list-check text-sm text-slate-400 group-hover:text-white mb-0.5 transition"></i>
+            <span id="nav-jobs-text">Jobs</span>
+            <span id="nav-jobs-badge" class="hidden absolute top-0.5 right-1 text-[9px] bg-indigo-600 text-white px-1 py-0.2 rounded-full font-mono"></span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Job Queue Slide-over Drawer & Backdrop -->
+  <div id="job-drawer-backdrop" onclick="toggleJobDrawer()" class="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 hidden transition-opacity"></div>
+  <div id="job-drawer" class="fixed top-0 right-0 w-full sm:w-[460px] h-full bg-slate-900 border-l border-slate-800 z-50 transform translate-x-full transition-transform duration-300 ease-in-out flex flex-col shadow-2xl">
+    <!-- Drawer Header -->
+    <div class="p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/70">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center">
+          <i class="fa-solid fa-list-check"></i>
+        </div>
+        <div>
+          <h2 class="text-sm font-bold text-white">Background Job Queue</h2>
+          <p class="text-[11px] text-slate-400">Archival, syncing & purge progress</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button onclick="clearCompletedJobs()" title="Clear Completed Jobs" class="px-2 py-1 text-slate-400 hover:text-white rounded hover:bg-slate-800 text-xs transition flex items-center gap-1">
+          <i class="fa-solid fa-trash-can text-[11px]"></i>
+          <span>Clear</span>
+        </button>
+        <button onclick="toggleJobDrawer()" class="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-white rounded hover:bg-slate-800 text-base transition">
+          &times;
+        </button>
+      </div>
+    </div>
+
+    <!-- Drawer Job List -->
+    <div id="job-drawer-list" class="flex-1 overflow-y-auto p-4 space-y-3">
+      <div class="text-center py-16 text-slate-500 text-xs">
+        <i class="fa-solid fa-clock-rotate-left text-2xl mb-2 block"></i>
+        No active or queued jobs.
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Flash Messages -->
+  <div class="{% block flash_container %}max-w-7xl{% endblock %} mx-auto px-4 sm:px-6 lg:px-8 mt-4 w-full">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        {% for category, message in messages %}
+          <div class="mb-3 px-4 py-3 rounded-lg text-sm border flex items-center justify-between {% if category == 'error' %}bg-rose-950/40 border-rose-500/50 text-rose-200{% else %}bg-emerald-950/40 border-emerald-500/50 text-emerald-200{% endif %}">
+            <div class="flex items-center space-x-2">
+              <i class="fa-solid {% if category == 'error' %}fa-circle-exclamation text-rose-400{% else %}fa-circle-check text-emerald-400{% endif %}"></i>
+              <span>{{ message }}</span>
+            </div>
+            <button onclick="this.parentElement.remove()" class="text-slate-400 hover:text-slate-200">&times;</button>
+          </div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+  </div>
+
+  <!-- Main Content Area -->
+  <main class="flex-1 {% block container_class %}max-w-7xl{% endblock %} w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    {% block content %}{% endblock %}
+  </main>
+
+  <!-- Footer -->
+  <footer class="border-t border-slate-800/80 bg-slate-950 py-4 text-center text-xs text-slate-500">
+    <div class="{% block footer_container %}max-w-7xl{% endblock %} mx-auto px-4">
+      MailData &bull; DuckDB Vector Search &bull; iCloud, Gmail & Hotmail IMAP Sync
+    </div>
+  </footer>
+
+  <!-- AI Rescan Modal -->
+  <div id="ai-rescan-modal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl relative">
+      <div class="flex items-start justify-between pb-4 border-b border-slate-800">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-purple-500/10 border border-purple-500/20 text-purple-400 flex items-center justify-center text-lg">
+            <i class="fa-solid fa-wand-magic-sparkles"></i>
+          </div>
+          <div>
+            <h3 class="text-base font-bold text-white">AI Rescan & Threat Detection</h3>
+            <p class="text-xs text-slate-400">Classify categories and scan for fraud using local Ollama</p>
+          </div>
+        </div>
+        <button onclick="closeAiRescanModal()" class="text-slate-400 hover:text-white text-lg">&times;</button>
+      </div>
+
+      <div class="space-y-4 my-5 text-sm">
+        <div>
+          <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Rescan Target</label>
+          <div class="space-y-2">
+            <label class="flex items-center gap-3 p-3 rounded-lg border border-slate-800 bg-slate-950/50 hover:border-slate-700 cursor-pointer">
+              <input type="radio" name="ai_rescan_mode" value="unprocessed" checked class="text-indigo-600 focus:ring-0">
+              <div>
+                <div class="font-semibold text-slate-200">Unclassified Emails (Recommended)</div>
+                <div class="text-xs text-slate-400">Classify new or unclassified emails into Work, Personal, Receipts, etc.</div>
+              </div>
+            </label>
+            <label class="flex items-center gap-3 p-3 rounded-lg border border-slate-800 bg-slate-950/50 hover:border-slate-700 cursor-pointer">
+              <input type="radio" name="ai_rescan_mode" value="suspicious" class="text-indigo-600 focus:ring-0">
+              <div>
+                <div class="font-semibold text-amber-300">Flagged Threats & Suspicious Only</div>
+                <div class="text-xs text-slate-400">Re-verify false positives through Gemma 2 9B deep reasoning</div>
+              </div>
+            </label>
+            <label class="flex items-center gap-3 p-3 rounded-lg border border-slate-800 bg-slate-950/50 hover:border-slate-700 cursor-pointer">
+              <input type="radio" name="ai_rescan_mode" value="all" class="text-indigo-600 focus:ring-0">
+              <div>
+                <div class="font-semibold text-slate-200">All Recent Emails</div>
+                <div class="text-xs text-slate-400">Complete AI re-evaluation of all emails</div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">AI Agents Pipeline Selection</label>
+          <div class="grid grid-cols-1 gap-2">
+            <label class="flex items-center gap-2.5 p-2.5 rounded-lg bg-slate-950 border border-slate-800 hover:border-slate-700 cursor-pointer text-xs">
+              <input type="checkbox" id="agent-threats" checked class="rounded bg-slate-900 border-slate-700 text-rose-500 focus:ring-0">
+              <div class="flex-1">
+                <span class="text-rose-300 font-semibold flex items-center gap-1.5">
+                  <i class="fa-solid fa-shield-virus"></i> Threat Hunting Agent
+                </span>
+                <span class="text-slate-400 text-[11px] block mt-0.5">Scans all *.mbox files for phishing, extortion, fake invoices, OCR on images</span>
+              </div>
+            </label>
+            <label class="flex items-center gap-2.5 p-2.5 rounded-lg bg-slate-950 border border-slate-800 hover:border-slate-700 cursor-pointer text-xs">
+              <input type="checkbox" id="agent-categorizer" checked class="rounded bg-slate-900 border-slate-700 text-purple-500 focus:ring-0">
+              <div class="flex-1">
+                <span class="text-purple-300 font-semibold flex items-center gap-1.5">
+                  <i class="fa-solid fa-folder-tree"></i> Categorization Agent
+                </span>
+                <span class="text-slate-400 text-[11px] block mt-0.5">Strictly separates Work vs Legal & Banking vs Finance across all mailboxes</span>
+              </div>
+            </label>
+            <label class="flex items-center gap-2.5 p-2.5 rounded-lg bg-slate-950 border border-slate-800 hover:border-slate-700 cursor-pointer text-xs">
+              <input type="checkbox" id="agent-threads" checked class="rounded bg-slate-900 border-slate-700 text-indigo-500 focus:ring-0">
+              <div class="flex-1">
+                <span class="text-indigo-300 font-semibold flex items-center gap-1.5">
+                  <i class="fa-solid fa-comments"></i> Thread Insights & Summarizer
+                </span>
+                <span class="text-slate-400 text-[11px] block mt-0.5">Synthesizes multi-turn email chains, extracts decisions and action items into DuckDB</span>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Batch Limit</label>
+            <select id="ai-rescan-limit" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-200 focus:border-indigo-500 focus:outline-none text-sm">
+              <option value="50">50 emails</option>
+              <option value="100" selected>100 emails</option>
+              <option value="250">250 emails</option>
+              <option value="500">500 emails</option>
+              <option value="1000">1,000 emails</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">AI Model</label>
+            <select id="ai-rescan-model" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-200 focus:border-indigo-500 focus:outline-none text-sm">
+              <option value="gemma2:9b" selected>Gemma 2 (9B) - Local</option>
+              <option value="qwen2.5:7b">Qwen 2.5 (7B) - Local</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="p-3 bg-purple-950/20 border border-purple-500/20 rounded-lg text-xs text-purple-300 flex items-start gap-2">
+          <i class="fa-solid fa-circle-info mt-0.5 text-purple-400"></i>
+          <span>Whitelisted addresses and domains are automatically cleared of fraud flags and assigned their designated category.</span>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-end gap-3 pt-4 border-t border-slate-800">
+        <button onclick="closeAiRescanModal()" class="px-4 py-2 rounded-lg text-sm font-medium text-slate-400 hover:text-white hover:bg-slate-800 transition">
+          Cancel
+        </button>
+        <button onclick="triggerAiRescan()" id="start-rescan-btn" class="px-5 py-2 rounded-lg text-sm font-semibold bg-purple-600 hover:bg-purple-500 text-white shadow-lg shadow-purple-600/30 transition flex items-center gap-2">
+          <i class="fa-solid fa-wand-magic-sparkles"></i>
+          <span>Start AI Scan</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mbox Comprehensive Metadata & Header Popup Modal -->
+  <div id="mbox-metadata-modal" onclick="if(event.target === this) closeMboxModal()" class="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 hidden flex items-center justify-center p-3 sm:p-5">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-3xl w-full max-h-[92vh] flex flex-col p-6 shadow-2xl relative text-left">
+      <!-- Modal Header -->
+      <div class="flex items-start justify-between pb-4 border-b border-slate-800 shrink-0">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-sky-500/10 border border-sky-500/20 text-sky-400 flex items-center justify-center text-lg shrink-0">
+            <i class="fa-solid fa-circle-info"></i>
+          </div>
+          <div>
+            <!-- Line 1: Title -->
+            <h3 class="text-base font-bold text-white flex items-center gap-2" id="mbox-modal-title">
+              Mbox Storage & Header Metadata
+            </h3>
+            <!-- Line 2: Subtitle -->
+            <p class="text-xs text-slate-400 mt-0.5" id="mbox-modal-subtitle">
+              Single-message RFC 4155 / RFC 822 local mbox store
+            </p>
+            <!-- Line 3: Email by itself -->
+            <div class="text-xs font-mono text-sky-300 font-semibold mt-1 flex items-center gap-1.5" id="mbox-modal-header-email-line">
+              <i class="fa-regular fa-envelope text-[11px] text-sky-400"></i>
+              <span id="mbox-modal-header-email" class="select-all">—</span>
+            </div>
+          </div>
+        </div>
+        <button onclick="closeMboxModal()" class="text-slate-400 hover:text-white text-xl p-1 leading-none rounded-lg hover:bg-slate-800 transition">&times;</button>
+      </div>
+
+      <!-- Segmented Navigation Tabs -->
+      <div class="flex items-center gap-1.5 border-b border-slate-800/80 py-2.5 shrink-0 overflow-x-auto text-xs font-medium">
+        <button type="button" onclick="switchMboxTab('tab-overview')" id="tab-btn-overview" class="px-3 py-1.5 rounded-lg bg-sky-500/20 text-sky-300 font-semibold border border-sky-500/30 transition flex items-center gap-1.5 shrink-0">
+          <i class="fa-solid fa-hard-drive text-[11px]"></i>
+          <span>Overview & File</span>
+        </button>
+        <button type="button" onclick="switchMboxTab('tab-headers')" id="tab-btn-headers" class="px-3 py-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition flex items-center gap-1.5 shrink-0">
+          <i class="fa-solid fa-envelope text-[11px]"></i>
+          <span>RFC Headers</span>
+          <span id="tab-header-count" class="ml-1 text-[10px] px-1.5 py-0.2 bg-slate-800 text-slate-300 rounded-full font-mono">0</span>
+        </button>
+        <button type="button" onclick="switchMboxTab('tab-security')" id="tab-btn-security" class="px-3 py-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition flex items-center gap-1.5 shrink-0">
+          <i class="fa-solid fa-shield-halved text-[11px]"></i>
+          <span>Security & AI</span>
+        </button>
+        <button type="button" onclick="switchMboxTab('tab-mime')" id="tab-btn-mime" class="px-3 py-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition flex items-center gap-1.5 shrink-0">
+          <i class="fa-solid fa-paperclip text-[11px]"></i>
+          <span>MIME & Files</span>
+          <span id="tab-attachment-count" class="ml-1 text-[10px] px-1.5 py-0.2 bg-slate-800 text-slate-300 rounded-full font-mono">0</span>
+        </button>
+        <button type="button" onclick="switchMboxTab('tab-raw')" id="tab-btn-raw" class="px-3 py-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition flex items-center gap-1.5 shrink-0">
+          <i class="fa-solid fa-code text-[11px]"></i>
+          <span>Raw Headers</span>
+        </button>
+      </div>
+
+      <!-- Tab Content Panels Container (Scrollable) -->
+      <div class="flex-1 overflow-y-auto py-3 pr-1 space-y-4 text-xs text-slate-300">
+        
+        <!-- ==================== TAB 1: OVERVIEW & STORAGE ==================== -->
+        <div id="tab-overview" class="space-y-4">
+          <!-- Relative File Path -->
+          <div>
+            <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Mbox File Path (Relative)</label>
+            <div class="flex items-center gap-2">
+              <div id="mbox-modal-source" class="flex-1 bg-slate-950 border border-slate-800 px-3 py-2 rounded-lg font-mono text-[11px] text-sky-300 break-all select-all">
+                —
+              </div>
+              <button onclick="copyMboxPath('mbox-modal-source', this)" class="shrink-0 px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium border border-slate-700 transition" title="Copy Path">
+                <i class="fa-regular fa-copy"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- Line 2: Full Absolute Path on Host Disk -->
+          <div>
+            <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Full Path on Host Disk</label>
+            <div class="flex items-center gap-2">
+              <div id="mbox-modal-fullpath" class="flex-1 bg-slate-950 border border-slate-800 px-3 py-2 rounded-lg font-mono text-[11px] text-slate-400 break-all select-all">
+                —
+              </div>
+              <button onclick="copyMboxPath('mbox-modal-fullpath', this)" class="shrink-0 px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium border border-slate-700 transition" title="Copy Full Disk Path">
+                <i class="fa-regular fa-copy"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- Line 3: Email by itself -->
+          <div>
+            <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Email Account</label>
+            <div class="flex items-center gap-2">
+              <div id="mbox-modal-email-box" class="flex-1 bg-slate-950 border border-slate-800 px-3 py-2 rounded-lg font-mono text-[11px] text-sky-300 break-all select-all flex items-center gap-2">
+                <i class="fa-regular fa-envelope text-sky-400 text-xs"></i>
+                <span id="mbox-modal-email-text">—</span>
+              </div>
+              <button onclick="copyMboxPath('mbox-modal-email-text', this)" class="shrink-0 px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium border border-slate-700 transition" title="Copy Email">
+                <i class="fa-regular fa-copy"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- 4-Card Primary Metrics Grid -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div class="bg-slate-950/60 border border-slate-800 p-2.5 rounded-lg">
+              <div class="text-[10px] uppercase font-semibold text-slate-500">Origin Account</div>
+              <div id="mbox-modal-account" class="font-medium text-white truncate mt-0.5">—</div>
+            </div>
+            <div class="bg-slate-950/60 border border-slate-800 p-2.5 rounded-lg">
+              <div class="text-[10px] uppercase font-semibold text-slate-500">File Size</div>
+              <div id="mbox-modal-size" class="font-mono text-white mt-0.5">—</div>
+            </div>
+            <div class="bg-slate-950/60 border border-slate-800 p-2.5 rounded-lg">
+              <div class="text-[10px] uppercase font-semibold text-slate-500">Permissions</div>
+              <div id="mbox-modal-perms" class="font-mono text-emerald-400 mt-0.5">0664 (rw-rw-r--)</div>
+            </div>
+            <div class="bg-slate-950/60 border border-slate-800 p-2.5 rounded-lg">
+              <div class="text-[10px] uppercase font-semibold text-slate-500">Storage Format</div>
+              <div id="mbox-modal-format" class="text-indigo-300 font-medium truncate mt-0.5">Single Mbox</div>
+            </div>
+          </div>
+
+          <!-- Checksums & Timestamps Grid -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="bg-slate-950/60 border border-slate-800 p-3 rounded-lg space-y-2">
+              <div class="text-[10px] uppercase font-semibold text-slate-400">Cryptographic Checksums</div>
+              <div>
+                <span class="text-[10px] text-slate-500 uppercase block font-mono">SHA-256</span>
+                <div class="flex items-center gap-1.5 mt-0.5">
+                  <div id="mbox-modal-sha256" class="font-mono text-[10px] text-slate-300 truncate select-all flex-1">Computing...</div>
+                  <button onclick="copyMboxPath('mbox-modal-sha256', this)" class="text-slate-400 hover:text-white p-1 text-[11px]" title="Copy SHA256"><i class="fa-regular fa-copy"></i></button>
+                </div>
+              </div>
+              <div>
+                <span class="text-[10px] text-slate-500 uppercase block font-mono">MD5</span>
+                <div class="flex items-center gap-1.5 mt-0.5">
+                  <div id="mbox-modal-md5" class="font-mono text-[10px] text-slate-300 truncate select-all flex-1">Computing...</div>
+                  <button onclick="copyMboxPath('mbox-modal-md5', this)" class="text-slate-400 hover:text-white p-1 text-[11px]" title="Copy MD5"><i class="fa-regular fa-copy"></i></button>
+                </div>
+              </div>
+            </div>
+
+            <div class="bg-slate-950/60 border border-slate-800 p-3 rounded-lg space-y-2">
+              <div class="text-[10px] uppercase font-semibold text-slate-400">Filesystem Timestamps</div>
+              <div class="flex justify-between items-center text-[11px]">
+                <span class="text-slate-500">Modified:</span>
+                <span id="mbox-modal-modified" class="font-mono text-slate-300">—</span>
+              </div>
+              <div class="flex justify-between items-center text-[11px]">
+                <span class="text-slate-500">Archived / Created:</span>
+                <span id="mbox-modal-created" class="font-mono text-slate-300">—</span>
+              </div>
+              <div class="flex justify-between items-center text-[11px]">
+                <span class="text-slate-500">DuckDB Indexed Date:</span>
+                <span id="mbox-modal-date" class="font-mono text-indigo-300">—</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ==================== TAB 2: RFC HEADERS ==================== -->
+        <div id="tab-headers" class="hidden space-y-4">
+          <!-- Structured Envelope Block -->
+          <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-3 space-y-2">
+            <div class="text-[10px] uppercase font-semibold text-slate-400 border-b border-slate-800/80 pb-1.5">
+              RFC 2822 Envelope Details
+            </div>
+            <div class="grid grid-cols-1 gap-1.5 text-[11px]">
+              <div class="flex items-start gap-2">
+                <span class="text-slate-500 uppercase w-24 shrink-0 font-mono">Subject:</span>
+                <span id="mbox-modal-hdr-subject" class="font-semibold text-white break-words flex-1">—</span>
+              </div>
+              <div class="flex items-start gap-2">
+                <span class="text-slate-500 uppercase w-24 shrink-0 font-mono">From:</span>
+                <span id="mbox-modal-hdr-from" class="text-slate-200 font-mono break-words flex-1">—</span>
+              </div>
+              <div class="flex items-start gap-2">
+                <span class="text-slate-500 uppercase w-24 shrink-0 font-mono">To:</span>
+                <span id="mbox-modal-hdr-to" class="text-slate-300 font-mono break-words flex-1">—</span>
+              </div>
+              <div id="mbox-modal-row-cc" class="flex items-start gap-2 hidden">
+                <span class="text-slate-500 uppercase w-24 shrink-0 font-mono">Cc:</span>
+                <span id="mbox-modal-hdr-cc" class="text-slate-400 font-mono break-words flex-1">—</span>
+              </div>
+              <div class="flex items-start gap-2">
+                <span class="text-slate-500 uppercase w-24 shrink-0 font-mono">Date (Header):</span>
+                <span id="mbox-modal-hdr-date" class="text-slate-300 font-mono break-words flex-1">—</span>
+              </div>
+              <div class="flex items-start gap-2">
+                <span class="text-slate-500 uppercase w-24 shrink-0 font-mono">Message-ID:</span>
+                <div class="flex items-center gap-1.5 flex-1 min-w-0">
+                  <span id="mbox-modal-hdr-msgid" class="text-sky-300 font-mono text-[10px] truncate select-all flex-1">—</span>
+                  <button onclick="copyMboxPath('mbox-modal-hdr-msgid', this)" class="text-slate-500 hover:text-white p-0.5 text-xs"><i class="fa-regular fa-copy"></i></button>
+                </div>
+              </div>
+              <div class="flex items-start gap-2">
+                <span class="text-slate-500 uppercase w-24 shrink-0 font-mono">In-Reply-To:</span>
+                <span id="mbox-modal-hdr-replyto" class="text-violet-300 font-mono text-[10px] break-words flex-1">—</span>
+              </div>
+              <div class="flex items-start gap-2">
+                <span class="text-slate-500 uppercase w-24 shrink-0 font-mono">Return-Path:</span>
+                <span id="mbox-modal-hdr-returnpath" class="text-slate-400 font-mono break-words flex-1">—</span>
+              </div>
+              <div class="flex items-start gap-2">
+                <span class="text-slate-500 uppercase w-24 shrink-0 font-mono">User-Agent:</span>
+                <span id="mbox-modal-hdr-mailer" class="text-slate-300 font-mono break-words flex-1">—</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- All Header Pairs Table -->
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <label class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">All RFC Header Fields</label>
+              <input type="text" oninput="filterMboxHeaders(this.value)" placeholder="Filter header by name or value..." class="bg-slate-950 border border-slate-800 rounded px-2.5 py-1 text-[11px] text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 w-56">
+            </div>
+            <div class="border border-slate-800 rounded-lg overflow-hidden max-h-64 overflow-y-auto bg-slate-950/40">
+              <table class="w-full text-left text-[11px]">
+                <tbody id="mbox-modal-all-headers-tbody" class="divide-y divide-slate-800/60 font-mono">
+                  <tr><td class="p-3 text-slate-500 text-center">Loading RFC headers...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- ==================== TAB 3: SECURITY & AI ==================== -->
+        <div id="tab-security" class="hidden space-y-4">
+          <!-- Transport Authentication & Spam Verdict -->
+          <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-3 space-y-2.5">
+            <div class="text-[10px] uppercase font-semibold text-slate-400 border-b border-slate-800/80 pb-1.5">
+              Transport Authentication & Signatures
+            </div>
+            <div>
+              <span class="text-slate-500 text-[10px] uppercase font-mono block">Authentication-Results (SPF / DKIM / DMARC)</span>
+              <div id="mbox-modal-auth-results" class="bg-slate-900 border border-slate-800/80 p-2 rounded font-mono text-[11px] text-slate-300 mt-1 break-words select-all">
+                —
+              </div>
+            </div>
+            <div>
+              <span class="text-slate-500 text-[10px] uppercase font-mono block">DKIM-Signature</span>
+              <div id="mbox-modal-dkim" class="bg-slate-900 border border-slate-800/80 p-2 rounded font-mono text-[10px] text-slate-400 mt-1 break-words select-all">
+                —
+              </div>
+            </div>
+            <div class="flex items-center justify-between text-[11px] pt-1">
+              <span class="text-slate-500 font-mono uppercase">Spam Score / Status:</span>
+              <span id="mbox-modal-spam-status" class="font-mono text-slate-300">—</span>
+            </div>
+          </div>
+
+          <!-- Gemma 2 AI Threat Analysis -->
+          <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-3 space-y-2.5">
+            <div class="text-[10px] uppercase font-semibold text-slate-400 border-b border-slate-800/80 pb-1.5 flex items-center justify-between">
+              <span>Local AI Threat & Security Classification</span>
+              <span id="mbox-modal-threat-badge" class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-300">Unclassified</span>
+            </div>
+            <div class="grid grid-cols-2 gap-3 text-[11px]">
+              <div>
+                <span class="text-slate-500 block">Category Classification:</span>
+                <span id="mbox-modal-category-badge" class="font-semibold text-indigo-400 mt-0.5 block">—</span>
+              </div>
+              <div>
+                <span class="text-slate-500 block">Confidence Score:</span>
+                <span id="mbox-modal-confidence" class="font-mono text-white mt-0.5 block">—</span>
+              </div>
+            </div>
+            <div>
+              <span class="text-slate-500 text-[10px] block mb-1">Gemma 2 9B Reasoning Breakdown:</span>
+              <div id="mbox-modal-analysis-text" class="bg-slate-900 border border-slate-800 p-2.5 rounded text-xs text-slate-300 leading-relaxed font-sans">
+                No threat analysis recorded.
+              </div>
+            </div>
+            <div>
+              <span class="text-slate-500 text-[10px] block mb-1">Cryptographic Wallets Detected:</span>
+              <div id="mbox-modal-wallets-list" class="flex flex-wrap gap-1.5">
+                <span class="text-slate-500 text-[11px] italic">None detected</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ==================== TAB 4: MIME & ATTACHMENTS ==================== -->
+        <div id="tab-mime" class="hidden space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="bg-slate-950/60 border border-slate-800 p-2.5 rounded-lg">
+              <div class="text-[10px] uppercase font-semibold text-slate-500">MIME Content-Type</div>
+              <div id="mbox-modal-content-type" class="font-mono text-white truncate mt-0.5 text-[11px]">text/plain</div>
+            </div>
+            <div class="bg-slate-950/60 border border-slate-800 p-2.5 rounded-lg">
+              <div class="text-[10px] uppercase font-semibold text-slate-500">Multipart Structure</div>
+              <div id="mbox-modal-multipart-badge" class="font-medium text-slate-300 mt-0.5 text-[11px]">Single-part message</div>
+            </div>
+            <div class="bg-slate-950/60 border border-slate-800 p-2.5 rounded-lg">
+              <div class="text-[10px] uppercase font-semibold text-slate-500">Total MIME Parts</div>
+              <div id="mbox-modal-parts-count" class="font-mono text-indigo-400 mt-0.5 text-[11px]">1 part</div>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Message Attachments & Files</label>
+            <div id="mbox-modal-attachments-list" class="space-y-2">
+              <div class="p-4 border border-slate-800 rounded-lg bg-slate-950/40 text-center text-slate-500 text-xs">
+                <i class="fa-regular fa-folder-open text-xl mb-1 block"></i>
+                No file attachments present in this message.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ==================== TAB 5: RAW HEADERS ==================== -->
+        <div id="tab-raw" class="hidden space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] text-slate-400">Verbatim RFC 2822 message header block</span>
+            <button onclick="copyMboxPath('mbox-modal-raw-text', this)" class="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition flex items-center gap-1.5">
+              <i class="fa-regular fa-copy"></i>
+              <span>Copy Raw Headers</span>
+            </button>
+          </div>
+          <pre id="mbox-modal-raw-text" class="p-3.5 bg-slate-950 border border-slate-800 rounded-xl font-mono text-[10.5px] text-slate-300 leading-relaxed overflow-x-auto select-all max-h-[380px] whitespace-pre"></pre>
+        </div>
+
+      </div>
+
+      <!-- Footer Buttons -->
+      <div class="flex items-center justify-between pt-4 border-t border-slate-800 shrink-0">
+        <div id="mbox-modal-action-left" class="flex items-center gap-2">
+          <a id="mbox-modal-view-btn" href="#" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs transition">
+            <span>View Full Email</span>
+            <i class="fa-solid fa-arrow-right text-[10px]"></i>
+          </a>
+          <button onclick="copyMboxPath('mbox-modal-fullpath', this)" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium border border-slate-700 transition">
+            <i class="fa-regular fa-copy text-[11px]"></i>
+            <span>Copy Full Path</span>
+          </button>
+        </div>
+        <button onclick="closeMboxModal()" class="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-xs transition">
+          Close
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Global Job Queue & Notification Script -->
+  <script>
+    let isJobDrawerOpen = false;
+    let jobPollTimer = null;
+    let lastKnownJobStatuses = {};
+
+    function toggleJobDrawer() {
+      const drawer = document.getElementById('job-drawer');
+      const backdrop = document.getElementById('job-drawer-backdrop');
+      isJobDrawerOpen = !isJobDrawerOpen;
+
+      if (isJobDrawerOpen) {
+        backdrop.classList.remove('hidden');
+        drawer.classList.remove('translate-x-full');
+        fetchJobsAndUpdateUI();
+      } else {
+        backdrop.classList.add('hidden');
+        drawer.classList.add('translate-x-full');
+      }
+    }
+
+    async function fetchJobsAndUpdateUI() {
+      try {
+        const res = await fetch('/api/jobs');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data.success) return;
+
+        updateNavJobsBadge(data.summary, data.jobs);
+        if (isJobDrawerOpen) {
+          renderJobDrawerList(data.jobs);
+        }
+
+        // Notify on job status changes
+        data.jobs.forEach(job => {
+          const prevStatus = lastKnownJobStatuses[job.id];
+          if (prevStatus === 'running' && job.status === 'completed') {
+            showToast('success', `Completed: ${job.name}`, job.current_step);
+          } else if (prevStatus === 'running' && job.status === 'failed') {
+            showToast('error', `Failed: ${job.name}`, job.error || 'Job encountered an error');
+          }
+          lastKnownJobStatuses[job.id] = job.status;
+        });
+
+        // Dynamic polling interval: 1s if busy, 3.5s if idle
+        const interval = (data.summary.running || data.summary.queued_count > 0 || isJobDrawerOpen) ? 1000 : 3500;
+        clearTimeout(jobPollTimer);
+        jobPollTimer = setTimeout(fetchJobsAndUpdateUI, interval);
+      } catch (err) {
+        clearTimeout(jobPollTimer);
+        jobPollTimer = setTimeout(fetchJobsAndUpdateUI, 5000);
+      }
+    }
+
+    function updateNavJobsBadge(summary, jobs) {
+      const btn = document.getElementById('nav-jobs-btn');
+      const icon = document.getElementById('nav-jobs-icon');
+      const text = document.getElementById('nav-jobs-text');
+      const badge = document.getElementById('nav-jobs-badge');
+      if (!btn || !badge) return;
+
+      if (summary.running) {
+        const job = summary.running;
+        btn.className = "px-2.5 py-1.5 rounded-md text-sm font-semibold bg-indigo-950/80 border border-indigo-500/50 text-indigo-300 transition flex items-center gap-1.5 shadow-sm";
+        icon.className = "fa-solid fa-spinner fa-spin text-indigo-400";
+        text.textContent = `Archiving ${job.progress}%`;
+        text.className = "hidden lg:inline";
+        badge.classList.remove('hidden');
+        badge.className = "text-[10px] bg-indigo-500 text-white px-1.5 py-0.2 rounded-full font-mono";
+        badge.textContent = summary.queued_count > 0 ? `+${summary.queued_count}` : `${job.progress}%`;
+      } else if (summary.queued_count > 0) {
+        btn.className = "px-2.5 py-1.5 rounded-md text-sm font-medium bg-amber-950/40 border border-amber-500/40 text-amber-300 transition flex items-center gap-1.5";
+        icon.className = "fa-solid fa-clock text-amber-400";
+        text.textContent = "Jobs Queued";
+        badge.classList.remove('hidden');
+        badge.className = "text-[10px] bg-amber-500 text-slate-950 font-bold px-1.5 py-0.2 rounded-full font-mono";
+        badge.textContent = summary.queued_count;
+      } else {
+        btn.className = "px-2.5 py-1.5 rounded-md text-sm font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition flex items-center gap-1.5 border border-transparent";
+        icon.className = "fa-solid fa-list-check text-slate-400";
+        text.textContent = "Jobs";
+        if (jobs && jobs.length > 0) {
+          badge.classList.remove('hidden');
+          badge.className = "text-[10px] bg-slate-800 text-slate-400 px-1.5 py-0.2 rounded-full font-mono";
+          badge.textContent = jobs.length;
+        } else {
+          badge.classList.add('hidden');
+        }
+      }
+    }
+
+    function renderJobDrawerList(jobs) {
+      const container = document.getElementById('job-drawer-list');
+      if (!container) return;
+
+      if (!jobs || jobs.length === 0) {
+        container.innerHTML = `
+          <div class="text-center py-16 text-slate-500 text-xs">
+            <i class="fa-solid fa-clock-rotate-left text-2xl mb-2 block"></i>
+            No active or queued jobs.
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = jobs.map(job => {
+        let statusBadge = "";
+        let borderClass = "border-slate-800";
+        let progressColor = "bg-indigo-500";
+
+        if (job.status === 'running') {
+          statusBadge = '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"><i class="fa-solid fa-spinner fa-spin text-[9px]"></i> Running</span>';
+          borderClass = "border-indigo-500/40 bg-slate-950/80 shadow-md";
+          progressColor = "bg-gradient-to-r from-indigo-500 to-sky-400";
+        } else if (job.status === 'queued') {
+          statusBadge = '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30"><i class="fa-solid fa-clock text-[9px]"></i> Queued</span>';
+          borderClass = "border-amber-500/20 bg-slate-950/40";
+        } else if (job.status === 'completed') {
+          statusBadge = '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"><i class="fa-solid fa-check text-[9px]"></i> Completed</span>';
+          borderClass = "border-slate-800/80 bg-slate-950/40";
+          progressColor = "bg-emerald-500";
+        } else if (job.status === 'failed') {
+          statusBadge = '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30"><i class="fa-solid fa-triangle-exclamation text-[9px]"></i> Failed</span>';
+          borderClass = "border-rose-500/30 bg-slate-950/40";
+          progressColor = "bg-rose-500";
+        }
+
+        return `
+          <div class="p-3.5 rounded-xl border ${borderClass} text-xs transition">
+            <div class="flex items-start justify-between gap-2 mb-1.5">
+              <div class="font-semibold text-slate-100 flex-1 truncate" title="${job.name}">
+                ${job.name}
+              </div>
+              <div class="shrink-0">${statusBadge}</div>
+            </div>
+
+            <!-- Progress Bar -->
+            <div class="mt-2.5 mb-1.5">
+              <div class="flex justify-between text-[11px] text-slate-400 mb-1">
+                <span class="truncate pr-2">${job.current_step || ''}</span>
+                <span class="font-mono font-semibold text-slate-200 shrink-0">${job.progress}%</span>
+              </div>
+              <div class="h-2 w-full bg-slate-800 rounded-full overflow-hidden">
+                <div class="h-full ${progressColor} transition-all duration-300 ease-out" style="width: ${job.progress}%"></div>
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between text-[10px] text-slate-500 mt-2 font-mono">
+              <span>${job.total > 0 ? `${job.processed} / ${job.total} processed` : (job.started_at ? 'In progress' : 'Queued')}</span>
+              <span>${job.created_at ? job.created_at.slice(11, 19) : ''}</span>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function clearCompletedJobs() {
+      try {
+        await fetch('/api/jobs/clear-completed', { method: 'POST' });
+        fetchJobsAndUpdateUI();
+      } catch (err) {
+        console.error("Failed to clear jobs:", err);
+      }
+    }
+
+    function showToast(type, title, message) {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+
+      const toast = document.createElement('div');
+      toast.className = `p-3 rounded-lg border text-xs shadow-xl pointer-events-auto flex items-start gap-2.5 max-w-sm transition transform translate-y-2 opacity-0 duration-300 ${
+        type === 'success' 
+          ? 'bg-slate-900 border-emerald-500/40 text-emerald-200' 
+          : 'bg-slate-900 border-rose-500/40 text-rose-200'
+      }`;
+
+      toast.innerHTML = `
+        <div class="text-base mt-0.5">
+          <i class="fa-solid ${type === 'success' ? 'fa-circle-check text-emerald-400' : 'fa-circle-exclamation text-rose-400'}"></i>
+        </div>
+        <div class="flex-1 min-w-0">
+          <div class="font-bold text-white">${title}</div>
+          <div class="text-[11px] text-slate-300 mt-0.5 line-clamp-2">${message}</div>
+        </div>
+        <button onclick="this.parentElement.remove()" class="text-slate-400 hover:text-white text-sm">&times;</button>
+      `;
+
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.classList.remove('translate-y-2', 'opacity-0');
+      }, 10);
+
+      setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-2');
+        setTimeout(() => toast.remove(), 300);
+      }, 6000);
+    }
+
+    function openAiRescanModal(defaultMode = null) {
+      if (defaultMode) {
+        const radio = document.querySelector(`input[name="ai_rescan_mode"][value="${defaultMode}"]`);
+        if (radio) radio.checked = true;
+      }
+      const modal = document.getElementById('ai-rescan-modal');
+      if (modal) modal.classList.remove('hidden');
+    }
+
+    function closeAiRescanModal() {
+      const modal = document.getElementById('ai-rescan-modal');
+      if (modal) modal.classList.add('hidden');
+    }
+
+    window.triggerAgentsModal = openAiRescanModal;
+
+    async function triggerAiRescan() {
+      const modeRadio = document.querySelector('input[name="ai_rescan_mode"]:checked');
+      const mode = modeRadio ? modeRadio.value : 'unprocessed';
+      const limit = document.getElementById('ai-rescan-limit').value;
+      const model = document.getElementById('ai-rescan-model').value;
+      const btn = document.getElementById('start-rescan-btn');
+
+      const agents = [];
+      if (document.getElementById('agent-threats')?.checked) agents.push('threats');
+      if (document.getElementById('agent-categorizer')?.checked) agents.push('categorizer');
+      if (document.getElementById('agent-threads')?.checked) agents.push('threads');
+
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>Starting...</span>';
+      }
+
+      try {
+        const endpoint = agents.length > 0 ? '/api/agents/run' : '/api/ai/rescan';
+        const payload = agents.length > 0
+          ? { agents, limit: parseInt(limit, 10), model }
+          : { mode, limit: parseInt(limit, 10), model };
+
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const res = await resp.json();
+        closeAiRescanModal();
+
+        if (res.success) {
+          showToast('success', 'AI Pipeline Queued', res.message);
+          toggleJobDrawer(true);
+          fetchJobsAndUpdateUI();
+        } else {
+          showToast('error', 'Error', res.error || 'Failed to start AI pipeline');
+        }
+      } catch (err) {
+        showToast('error', 'Network Error', err.message);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles"></i><span>Start AI Scan</span>';
+        }
+      }
+    }
+
+    // ==============================================================================
+    // Mbox Comprehensive Metadata & Header Modal Controller
+    // ==============================================================================
+    let currentMboxHeaderPairs = [];
+
+    function switchMboxTab(targetTabId) {
+      const tabIds = ['tab-overview', 'tab-headers', 'tab-security', 'tab-mime', 'tab-raw'];
+      tabIds.forEach(id => {
+        const panel = document.getElementById(id);
+        const btn = document.getElementById(`tab-btn-${id.replace('tab-', '')}`);
+        if (panel) panel.classList.add('hidden');
+        if (btn) {
+          btn.className = "px-3 py-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition flex items-center gap-1.5 shrink-0";
+        }
+      });
+
+      const activePanel = document.getElementById(targetTabId);
+      const activeBtn = document.getElementById(`tab-btn-${targetTabId.replace('tab-', '')}`);
+      if (activePanel) activePanel.classList.remove('hidden');
+      if (activeBtn) {
+        activeBtn.className = "px-3 py-1.5 rounded-lg bg-sky-500/20 text-sky-300 font-semibold border border-sky-500/30 transition flex items-center gap-1.5 shrink-0";
+      }
+    }
+
+    function filterMboxHeaders(query) {
+      const tbody = document.getElementById('mbox-modal-all-headers-tbody');
+      if (!tbody) return;
+      const q = (query || '').toLowerCase().trim();
+
+      const filtered = q
+        ? currentMboxHeaderPairs.filter(([k, v]) => k.toLowerCase().includes(q) || v.toLowerCase().includes(q))
+        : currentMboxHeaderPairs;
+
+      if (!filtered.length) {
+        tbody.innerHTML = '<tr><td colspan="2" class="p-4 text-center text-slate-500 italic">No matching RFC headers found.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(([k, v], idx) => `
+        <tr class="${idx % 2 === 0 ? 'bg-slate-900/40' : 'bg-slate-950/40'} hover:bg-slate-800/50 transition">
+          <td class="py-1.5 px-3 font-semibold text-slate-300 w-44 shrink-0 align-top select-all border-r border-slate-800/40">${escapeHtml(k)}:</td>
+          <td class="py-1.5 px-3 text-slate-300 break-words align-top select-all">${escapeHtml(v)}</td>
+        </tr>
+      `).join('');
+    }
+
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    function openMboxModal(btnOrMeta) {
+      const modal = document.getElementById('mbox-metadata-modal');
+      if (!modal) return;
+
+      // Always reset to Overview tab on open
+      switchMboxTab('tab-overview');
+      currentMboxHeaderPairs = [];
+
+      let meta = {};
+      if (btnOrMeta instanceof HTMLElement) {
+        meta = {
+          id: btnOrMeta.dataset.id || '',
+          source: btnOrMeta.dataset.source || '',
+          date: btnOrMeta.dataset.date || '',
+          sender: btnOrMeta.dataset.sender || '',
+          subject: btnOrMeta.dataset.subject || '',
+          message_id: btnOrMeta.dataset.messageId || '',
+          thread_id: btnOrMeta.dataset.threadId || '',
+          thread_depth: btnOrMeta.dataset.threadDepth || '',
+          count: btnOrMeta.dataset.count || '',
+          size: btnOrMeta.dataset.size || '',
+          full_path: btnOrMeta.dataset.path || '',
+          name: btnOrMeta.dataset.name || '',
+          account: btnOrMeta.dataset.account || '',
+        };
+      } else if (typeof btnOrMeta === 'object') {
+        meta = btnOrMeta;
+      }
+
+      const isMailboxStore = !meta.id && (meta.count || meta.name);
+      const titleEl = document.getElementById('mbox-modal-title');
+      const subtitleEl = document.getElementById('mbox-modal-subtitle');
+      const viewBtn = document.getElementById('mbox-modal-view-btn');
+
+      if (isMailboxStore) {
+        titleEl.textContent = meta.name ? `${meta.name} Metadata` : 'Mailbox Store Metadata';
+        subtitleEl.textContent = 'Consolidated single-message mbox directory tree';
+        if (meta.source) {
+          viewBtn.href = `/emails?source=${encodeURIComponent(meta.source)}`;
+          viewBtn.innerHTML = '<span>Browse Mailbox</span> <i class="fa-solid fa-arrow-right text-[10px]"></i>';
+          viewBtn.classList.remove('hidden');
+        } else {
+          viewBtn.classList.add('hidden');
+        }
+      } else {
+        titleEl.textContent = 'Mbox Storage & Header Metadata';
+        subtitleEl.textContent = 'Single-message RFC 4155 / RFC 822 local mbox store';
+        if (meta.id) {
+          viewBtn.href = `/emails/${encodeURIComponent(meta.id)}`;
+          viewBtn.innerHTML = '<span>View Full Email</span> <i class="fa-solid fa-arrow-right text-[10px]"></i>';
+          viewBtn.classList.remove('hidden');
+        } else {
+          viewBtn.classList.add('hidden');
+        }
+      }
+
+      // Initial field population from dataset
+      document.getElementById('mbox-modal-source').textContent = meta.source || meta.name || '—';
+      document.getElementById('mbox-modal-fullpath').textContent = meta.full_path || 'Resolving on host filesystem...';
+      document.getElementById('mbox-modal-date').textContent = (meta.date || meta.earliest || '').slice(0, 10) || '—';
+      document.getElementById('mbox-modal-size').textContent = meta.size || 'Loading...';
+      document.getElementById('mbox-modal-hdr-subject').textContent = meta.subject || '—';
+      document.getElementById('mbox-modal-hdr-from').textContent = meta.sender || '—';
+      document.getElementById('mbox-modal-hdr-msgid').textContent = meta.message_id || meta.id || '—';
+      document.getElementById('mbox-modal-hdr-replyto').textContent = meta.thread_id ? `${meta.thread_id} (Level ${meta.thread_depth || 0})` : 'Root';
+
+      // Reset dynamic containers to loading state
+      document.getElementById('mbox-modal-sha256').textContent = 'Computing SHA-256...';
+      document.getElementById('mbox-modal-md5').textContent = 'Computing MD5...';
+      document.getElementById('mbox-modal-raw-text').textContent = 'Loading RFC 2822 header block...';
+      document.getElementById('mbox-modal-all-headers-tbody').innerHTML = '<tr><td colspan="2" class="p-3 text-slate-500 text-center">Loading RFC headers...</td></tr>';
+      document.getElementById('tab-header-count').textContent = '0';
+      document.getElementById('tab-attachment-count').textContent = '0';
+
+      // Account name detection
+      let acc = meta.account || '';
+      if (!acc && meta.source) {
+        if (meta.source.includes('newaeon_AT_mac_com')) acc = 'newaeon@mac.com';
+        else if (meta.source.includes('salamcast_AT_gmail_com')) acc = 'salamcast@gmail.com';
+        else if (meta.source.includes('binholz_AT_hotmail_com')) acc = 'binholz@hotmail.com';
+        else if (meta.source.includes('_AT_')) {
+          const m = meta.source.match(/([a-zA-Z0-9._%+-]+)_AT_([a-zA-Z0-9.-]+)/);
+          if (m) acc = `${m[1]}@${m[2].replace(/_/g, '.')}`;
+        } else {
+          acc = meta.source.split('/')[1] || 'MailBoxData';
+        }
+      }
+      const emailDisplay = acc || 'Primary Account';
+      const headerEmailEl = document.getElementById('mbox-modal-header-email');
+      if (headerEmailEl) headerEmailEl.textContent = emailDisplay;
+      const emailTextEl = document.getElementById('mbox-modal-email-text');
+      if (emailTextEl) emailTextEl.textContent = emailDisplay;
+      const accEl = document.getElementById('mbox-modal-account');
+      if (accEl) accEl.textContent = emailDisplay;
+
+      document.getElementById('mbox-modal-format').textContent = isMailboxStore ? 'Single Mbox Tree' : 'Single Mbox (.mbox)';
+
+      // Display modal
+      modal.classList.remove('hidden');
+
+      // Fetch live filesystem metadata & full headers via API
+      if (meta.id || meta.source) {
+        const queryParam = meta.id ? `id=${encodeURIComponent(meta.id)}` : `path=${encodeURIComponent(meta.source)}`;
+        fetch(`/api/mbox/metadata?${queryParam}`)
+          .then(res => res.json())
+          .then(data => {
+            // Storage & Filesystem
+            if (data.full_path) document.getElementById('mbox-modal-fullpath').textContent = data.full_path;
+            if (data.file_size && data.file_size !== 'N/A') {
+              const byteStr = data.file_size_bytes ? ` (${Number(data.file_size_bytes).toLocaleString()} bytes)` : '';
+              document.getElementById('mbox-modal-size').textContent = `${data.file_size}${byteStr}`;
+            }
+            if (data.permissions) document.getElementById('mbox-modal-perms').textContent = `0${data.permissions}`;
+            if (data.format) document.getElementById('mbox-modal-format').textContent = data.format;
+            if (data.account && data.account !== 'Unknown') {
+              if (headerEmailEl) headerEmailEl.textContent = data.account;
+              if (emailTextEl) emailTextEl.textContent = data.account;
+              if (accEl) accEl.textContent = data.account;
+            }
+            if (data.sha256) document.getElementById('mbox-modal-sha256').textContent = data.sha256;
+            if (data.md5) document.getElementById('mbox-modal-md5').textContent = data.md5;
+            if (data.modified_at) document.getElementById('mbox-modal-modified').textContent = data.modified_at;
+            if (data.created_at) document.getElementById('mbox-modal-created').textContent = data.created_at;
+            if (data.date) document.getElementById('mbox-modal-date').textContent = data.date;
+
+            // Envelope Details
+            if (data.subject) document.getElementById('mbox-modal-hdr-subject').textContent = data.subject;
+            if (data.sender) document.getElementById('mbox-modal-hdr-from').textContent = data.sender;
+            if (data.recipient) document.getElementById('mbox-modal-hdr-to').textContent = data.recipient;
+            if (data.date_raw || data.date) document.getElementById('mbox-modal-hdr-date').textContent = data.date_raw || data.date;
+            if (data.message_id) document.getElementById('mbox-modal-hdr-msgid').textContent = data.message_id;
+            if (data.in_reply_to) document.getElementById('mbox-modal-hdr-replyto').textContent = data.in_reply_to;
+            if (data.return_path) document.getElementById('mbox-modal-hdr-returnpath').textContent = data.return_path;
+            if (data.user_agent) document.getElementById('mbox-modal-hdr-mailer').textContent = data.user_agent;
+
+            const ccRow = document.getElementById('mbox-modal-row-cc');
+            if (data.cc && ccRow) {
+              ccRow.classList.remove('hidden');
+              document.getElementById('mbox-modal-hdr-cc').textContent = data.cc;
+            } else if (ccRow) {
+              ccRow.classList.add('hidden');
+            }
+
+            // Headers Table & Search
+            if (data.header_pairs && data.header_pairs.length) {
+              currentMboxHeaderPairs = data.header_pairs;
+              document.getElementById('tab-header-count').textContent = data.header_pairs.length;
+              filterMboxHeaders('');
+            } else {
+              document.getElementById('mbox-modal-all-headers-tbody').innerHTML = '<tr><td colspan="2" class="p-3 text-slate-500 text-center italic">No extra RFC headers recorded.</td></tr>';
+            }
+
+            // Security & AI Threat
+            if (data.authentication_results) {
+              document.getElementById('mbox-modal-auth-results').textContent = data.authentication_results;
+            } else {
+              document.getElementById('mbox-modal-auth-results').textContent = 'None / Direct transport';
+            }
+            if (data.dkim_signature) {
+              document.getElementById('mbox-modal-dkim').textContent = data.dkim_signature;
+            } else {
+              document.getElementById('mbox-modal-dkim').textContent = 'None';
+            }
+            document.getElementById('mbox-modal-spam-status').textContent = data.spam_status || 'Clean (No spam headers)';
+
+            const threatBadge = document.getElementById('mbox-modal-threat-badge');
+            if (data.is_suspicious) {
+              threatBadge.className = "px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30";
+              threatBadge.textContent = data.scam_type || 'Suspicious Threat';
+            } else {
+              threatBadge.className = "px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30";
+              threatBadge.textContent = "Verified Safe / Authentic";
+            }
+            document.getElementById('mbox-modal-category-badge').textContent = data.category ? data.category.toUpperCase() : 'UNCLASSIFIED';
+            document.getElementById('mbox-modal-confidence').textContent = data.scam_confidence ? `${(data.scam_confidence * 100).toFixed(0)}%` : 'N/A';
+            document.getElementById('mbox-modal-analysis-text').textContent = data.scam_analysis || 'Clean email: No fraud, extortion, or credential harvesting detected.';
+
+            // Wallets list
+            const walletsContainer = document.getElementById('mbox-modal-wallets-list');
+            if (data.btc_wallets && data.btc_wallets.length) {
+              walletsContainer.innerHTML = data.btc_wallets.map(w => `
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded font-mono text-[11px] bg-amber-500/20 text-amber-200 border border-amber-500/30">
+                  <i class="fa-brands fa-bitcoin text-amber-400"></i> ${escapeHtml(w)}
+                </span>
+              `).join('');
+            } else {
+              walletsContainer.innerHTML = '<span class="text-slate-500 text-[11px] italic">None detected</span>';
+            }
+
+            // MIME & Attachments
+            if (data.content_type) document.getElementById('mbox-modal-content-type').textContent = data.content_type;
+            document.getElementById('mbox-modal-multipart-badge').textContent = data.is_multipart ? 'Multipart MIME Structure' : 'Single-part Message';
+            document.getElementById('mbox-modal-parts-count').textContent = `${data.mime_parts_count || 1} part(s)`;
+
+            const attContainer = document.getElementById('mbox-modal-attachments-list');
+            if (data.attachments && data.attachments.length) {
+              document.getElementById('tab-attachment-count').textContent = data.attachments.length;
+              attContainer.innerHTML = data.attachments.map(a => `
+                <div class="flex items-center justify-between p-2.5 rounded-lg bg-slate-950/70 border border-slate-800">
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <div class="w-7 h-7 rounded bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center shrink-0">
+                      <i class="fa-regular fa-file"></i>
+                    </div>
+                    <div class="truncate">
+                      <div class="text-slate-200 font-medium truncate text-xs">${escapeHtml(a.filename)}</div>
+                      <div class="text-[10px] text-slate-500 font-mono">${escapeHtml(a.content_type)}</div>
+                    </div>
+                  </div>
+                  <span class="font-mono text-slate-400 text-xs shrink-0">${escapeHtml(a.size)}</span>
+                </div>
+              `).join('');
+            } else {
+              document.getElementById('tab-attachment-count').textContent = '0';
+              attContainer.innerHTML = '<div class="p-4 border border-slate-800 rounded-lg bg-slate-950/40 text-center text-slate-500 text-xs"><i class="fa-regular fa-folder-open text-xl mb-1 block"></i>No file attachments present in this message.</div>';
+            }
+
+            // Raw Headers
+            if (data.raw_headers) {
+              document.getElementById('mbox-modal-raw-text').textContent = data.raw_headers;
+            } else {
+              document.getElementById('mbox-modal-raw-text').textContent = 'Raw headers not available on disk.';
+            }
+          })
+          .catch(err => {
+            console.error('Error fetching comprehensive mbox metadata:', err);
+            document.getElementById('mbox-modal-raw-text').textContent = `Failed to load raw headers: ${err.message}`;
+          });
+      }
+    }
+
+    function closeMboxModal() {
+      const modal = document.getElementById('mbox-metadata-modal');
+      if (modal) modal.classList.add('hidden');
+    }
+
+    function copyMboxPath(elementId, btn) {
+      const el = document.getElementById(elementId);
+      if (!el) return;
+      const text = el.textContent.trim();
+      if (!text || text === '—') return;
+      navigator.clipboard.writeText(text).then(() => {
+        const origHtml = btn.innerHTML;
+        btn.innerHTML = '<i class="fa-solid fa-check text-emerald-400"></i>';
+        btn.classList.add('border-emerald-500/50');
+        setTimeout(() => {
+          btn.innerHTML = origHtml;
+          btn.classList.remove('border-emerald-500/50');
+        }, 1500);
+      }).catch(err => {
+        console.error('Failed to copy to clipboard', err);
+      });
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeMboxModal();
+      }
+    });
+
+    document.addEventListener('DOMContentLoaded', () => {
+      fetchJobsAndUpdateUI();
+    });
+  </script>
+
+  {% block scripts %}{% endblock %}
+</body>
+</html>
