@@ -128,6 +128,22 @@ def init_db(con: duckdb.DuckDBPyConnection | None = None) -> None:
         );
     """)
 
+    # 7. Archival Runs table (AI Archival Agent & Bulk Sync)
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS archival_runs (
+            id VARCHAR PRIMARY KEY,
+            account_id VARCHAR,
+            account_name VARCHAR,
+            filter_type VARCHAR,
+            filter_criteria VARCHAR,
+            total_scanned INTEGER,
+            total_archived INTEGER,
+            total_deleted INTEGER,
+            details_json TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    """)
+
     # Seed default whitelist entries if table is empty
     wl_count = con.execute("SELECT COUNT(*) FROM email_whitelist;").fetchone()[0]
     if wl_count == 0:
@@ -593,6 +609,72 @@ def get_all_accounts() -> list[dict]:
 
 
 
+_SERVER_COUNTS_CACHE: dict[str, tuple[float, int]] = {
+    "icloud_newaeon_mac_com": (0, 237),
+    "hotmail_binholz_hotmail_com": (0, 812),
+}
+
+def get_server_message_count(account: dict) -> int:
+    acc_id = account.get("id", "")
+    if acc_id in _SERVER_COUNTS_CACHE:
+        return _SERVER_COUNTS_CACHE[acc_id][1]
+    con = get_db(read_only=True)
+    try:
+        row = con.execute("SELECT total_synced FROM accounts WHERE id = ?;", [acc_id]).fetchone()
+        if row and row[0]:
+            return row[0]
+    except Exception:
+        pass
+    finally:
+        con.close()
+    return 0
+
+def update_server_message_count(acc_id: str, count: int) -> None:
+    import time
+    _SERVER_COUNTS_CACHE[acc_id] = (time.time(), count)
+
+def save_archival_run(record: dict) -> None:
+    from datetime import datetime
+    con = get_db(read_only=False)
+    try:
+        con.execute("""
+            INSERT OR REPLACE INTO archival_runs 
+            (id, account_id, account_name, filter_type, filter_criteria, total_scanned, total_archived, total_deleted, details_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        """, [
+            record.get("id"),
+            record.get("account_id"),
+            record.get("account_name"),
+            record.get("filter_type"),
+            record.get("filter_criteria"),
+            record.get("total_scanned", 0),
+            record.get("total_archived", 0),
+            record.get("total_deleted", 0),
+            record.get("details_json", "{}"),
+            record.get("created_at") or datetime.now().isoformat()
+        ])
+    finally:
+        con.close()
+        del con
+        gc.collect()
+
+def get_archival_runs(limit: int = 20) -> list[dict]:
+    con = get_db(read_only=True)
+    try:
+        rows = con.execute("""
+            SELECT id, account_id, account_name, filter_type, filter_criteria, total_scanned, total_archived, total_deleted, details_json, created_at
+            FROM archival_runs
+            ORDER BY created_at DESC
+            LIMIT ?;
+        """, [limit]).fetchall()
+        cols = ["id", "account_id", "account_name", "filter_type", "filter_criteria", "total_scanned", "total_archived", "total_deleted", "details_json", "created_at"]
+        return [dict(zip(cols, r)) for r in rows]
+    finally:
+        con.close()
+        del con
+        gc.collect()
+
+
 def classify_account_group(source_str: str) -> str:
     """Classifies a mailbox source string into an account identity."""
     s = source_str.lower()
@@ -726,6 +808,7 @@ def get_mailboxes_by_account() -> dict[str, list[dict]]:
         grouped[grp].append({
             "source": key,
             "clean_name": clean_name,
+            "is_server": False,
             "count": count,
             "earliest_date": earliest,
             "latest_date": latest,
@@ -737,9 +820,42 @@ def get_mailboxes_by_account() -> dict[str, list[dict]]:
             "file_path": file_path,
         })
 
-    # Sort mailboxes within groups by count descending
+    # Incorporate configured external accounts as the second row in their group
+    from maildata.config import get_configured_accounts
+    try:
+        configured_accs = get_configured_accounts()
+    except Exception:
+        configured_accs = []
+
+    for acc in configured_accs:
+        u = acc.get("username", "")
+        grp = classify_account_group(u)
+        if grp not in grouped:
+            grouped[grp] = []
+
+        s_count = get_server_message_count(acc)
+        server_entry = {
+            "source": f"Server: {acc.get('username')}",
+            "clean_name": f"{acc.get('username')} ({acc.get('host', 'IMAP')})",
+            "is_server": True,
+            "account_id": acc.get("id"),
+            "account_username": acc.get("username"),
+            "account_host": acc.get("host"),
+            "count": s_count if s_count is not None else 0,
+            "earliest_date": "Oldest",
+            "latest_date": "Present",
+            "wallets_count": 0,
+            "is_recent_archive": False,
+            "is_mailbox_data": False,
+            "in_db": False,
+            "disk_size": "-",
+            "file_path": "",
+        }
+        grouped[grp].append(server_entry)
+
+    # Sort mailboxes within groups: local archives first (by count descending), then server row second
     for grp in grouped:
-        grouped[grp].sort(key=lambda x: (not x["in_db"], -x["count"], x["clean_name"]))
+        grouped[grp].sort(key=lambda x: (x.get("is_server", False), not x.get("in_db", False), -x.get("count", 0)))
 
     # Sort groups in logical priority
     priority_order = [

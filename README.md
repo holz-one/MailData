@@ -21,6 +21,9 @@ MailData is a high-performance local email intelligence, conversational threadin
 - [Database Structure (`databases/`)](#database-structure-databases)
 - [Quick Start & Installation](#quick-start--installation)
 - [Web Interface & Navigation](#web-interface--navigation)
+  - [Dual-Row Mailboxes Overview (`/mailboxes`)](#dual-row-mailboxes-overview-mailboxes)
+  - [Live Server Email Browser (`/server-browser`)](#live-server-email-browser-server-browser)
+  - [Web Navigation Sitemap](#web-navigation-sitemap)
 - [CLI Reference Guide](#cli-reference-guide)
   - [Offline AI Agent Pipeline (`run_ai_agents.py`)](#1-offline-ai-agent-pipeline-scriptsrun_ai_agentspy)
   - [Unified CLI (`maildata`)](#2-unified-cli-maildata)
@@ -69,6 +72,13 @@ MailData is a high-performance local email intelligence, conversational threadin
 ### 6. Archival Job Queue & Live Progress Monitor
 * Thread-safe sequential `JobQueue` ensuring non-blocking background task execution and preventing DuckDB write-lock contention.
 * Real-time progress monitoring via Server-Sent Events (SSE) with a slide-over drawer and navbar pulse badge.
+
+### 7. Live Server Email Browser & Immediate Purge
+* Live external IMAP mailbox browser directly in the web UI (`/server-browser`).
+* Dual-row mailbox display distinguishing local on-disk storage (`MailBoxData/...`) from live server mailboxes.
+* Checkbox-based selective and bulk archival into single-mbox files and DuckDB indexing.
+* Immediate server expunge (`STORE \Deleted` + `EXPUNGE`) upon successful archival commit to free up cloud storage immediately.
+* **Reverse Order Sorting:** 1-click toggle to list oldest emails first, prioritizing older messages for review and archival.
 
 ---
 
@@ -157,6 +167,16 @@ MailData features three autonomous local AI agents operating against your local 
   * CEO fraud and urgent gift card / wire transfer impersonation.
 * Records findings in the `threat_findings` DuckDB table, accessible on the **Threat Intelligence Dashboard** (`/intelligence/threats`).
 
+### Agent 4: Autonomous Bulk & Targeted Archival Agent (`ArchivalAgent`)
+* Connects directly to configured external mail servers (iCloud, Hotmail, Gmail) via secure SSL IMAP & OAuth 2.0.
+* **Bulk Archival:** Ingests live server messages, converts them into the hierarchical single-mbox tree (`MailBoxData/[account]/YYYY/MM/DD/msg_*.mbox`), and indexes them into DuckDB with `is_archived = True`.
+* **Chronological Prioritization:** Sorts messages numerically ascending by sequence ID so older emails are processed and archived first.
+* **Age-Based Archival Filtering:** Automatically selects and archives messages older than **1, 3, 6, or 12 months**.
+* **Domain & Sender Archival:** Targets high-volume notification domains (e.g. **LinkedIn**, **Uber**, **Amazon**, **Facebook**, **Twitter / X**, **GitHub**).
+* **Immediate Server Purge:** Safely flags (`\Deleted`) and expunges (`EXPUNGE`) archived emails from server mailboxes immediately after successful local commit to reclaim cloud storage space.
+* **DuckDB Archival Audit Trail:** Persists complete run statistics and criteria to the `archival_runs` table.
+* **Multi-Surface Control:** Run interactively via the web **Server Email Browser** (`/server-browser`) with background `JobQueue` SSE progress, or headless via CLI (`scripts/run_ai_agents.py --archive`).
+
 ---
 
 ## Database Structure (`databases/`)
@@ -196,6 +216,10 @@ databases/
   * `model VARCHAR`
 * **`email_whitelist`**: Persistent sender shield:
   * `id VARCHAR PRIMARY KEY`, `pattern VARCHAR`, `type VARCHAR`, `category VARCHAR`, `notes VARCHAR`
+* **`archival_runs`**: Complete audit trail for automated and manual archival runs:
+  * `run_id VARCHAR PRIMARY KEY`, `account_id VARCHAR`, `filter_type VARCHAR`, `criteria VARCHAR`
+  * `scanned_count INTEGER`, `archived_count INTEGER`, `deleted_server_count INTEGER`
+  * `by_folder VARCHAR`, `by_domain VARCHAR`, `started_at TIMESTAMP`, `completed_at TIMESTAMP`, `status VARCHAR`
 * **`accounts`**: IMAP account credentials and sync telemetry.
 
 ---
@@ -306,10 +330,68 @@ Access the interface in your browser at:
 http://127.0.0.1:5000
 ```
 
+### Dual-Row Mailboxes Overview (`/mailboxes`)
+
+The **Mailboxes** page organizes email storage per account using a distinct two-row architecture:
+
+* **Top Row (Local Archive):**
+  * Displays the canonical on-disk storage path: `MailBoxData/[account]` (e.g. `MailBoxData/newaeon_AT_mac_com`).
+  * Indexed email count stored locally in DuckDB.
+  * Local disk consumption formatted in MB / GB.
+  * Local date coverage range (`Earliest → Latest`).
+  * **Info Icon (`(i)`):** Opens the metadata modal with storage details, file paths, and indexing status.
+  * **Browse Button:** Opens the local **Emails Browser** (`/emails`) filtered to that mailbox.
+
+* **Second Row (On Server):**
+  * Displays live remote IMAP connection info: `<i class="fa-solid fa-server"></i> Server: username (host)`.
+  * Real-time remote message count on the mail server.
+  * Disk size indicated as `-` (remote storage).
+  * Remote date coverage range: `Oldest → Present`.
+  * **Browse Button:** Directly opens the live **Server Email Browser** (`/server-browser?account_id=...`).
+
+---
+
+### Live Server Email Browser (`/server-browser`)
+
+The **Server Email Browser** provides a zero-latency, direct IMAP interface for browsing, selectively archiving, and cleaning up messages from remote mailboxes:
+
+* **Account Switcher:** Seamlessly toggle between configured accounts (iCloud, Hotmail, Gmail) with automatic live reconnect.
+* **Live Folder Tabs:** View messages by server folder (`INBOX`, `Junk`, `Sent`, `Archive`, `Drafts`, etc.) with message count badges and unread indicator dots.
+* **Reverse Order Sorting (Oldest First):**
+  * **Toolbar Toggle Button:** 1-click **`Reverse Order (Oldest First)`** toggle in the top action bar to prioritize older emails so they can be archived and purged first.
+  * **Clickable Date Header:** Sort toggle on the **Date** column header with directional indicators (`Date (Oldest)` $\uparrow$ vs `Date (Newest)` $\downarrow$).
+  * **Persistent Sort State:** Order parameter (`order=asc` / `order=desc`) is preserved across folder switching, subject search, domain filtering, age selection, and pagination.
+* **Selective Checkboxes & Sticky Bulk Bar:**
+  * Individual checkbox per email plus a master "Select All" toggle in the table header.
+  * Floating action bar displays dynamic selection count (`Selected: N emails`) and confirmation indicator (`Purge from server right away`).
+* **Quick Domain Presets:** 1-click filter badges to immediately isolate high-volume notifications:
+  * **LinkedIn** (`linkedin.com`)
+  * **Uber** (`uber.com`)
+  * **Amazon** (`amazon.com`)
+  * **Facebook** (`facebookmail.com`)
+  * **Twitter / X** (`x.com`)
+  * **GitHub** (`github.com`)
+* **Age Filtering:** Quick dropdown to filter emails older than **1, 3, 6, or 12 months**.
+* **Immediate Server Purge:** Archived emails are immediately expunged from the remote IMAP mailbox (`STORE \Deleted` + `EXPUNGE`) right after successful local single-mbox writing and DuckDB indexing (`is_archived = True`), preventing duplicate downloads and instantly reclaiming cloud quota.
+* **Automatic List Refresh:** The view automatically reloads 700–800ms after archival, ensuring the displayed list always reflects the true remaining messages on the server.
+* **Autonomous Archival Agent Modal:** Launch the background **Archival Agent** directly from the UI with age thresholds, domain filters, dry-run previews, and real-time SSE progress monitoring in the slide-over job drawer.
+
+---
+
 ### Web Navigation Sitemap:
 * **Home (`/`):** MailData landing page featuring the platform architecture banner and quick navigation.
 * **Dashboard (`/dashboard`):** Global metrics, indexed email counts, accounts, and recent mail.
-* **Mailboxes (`/mailboxes`):** Inspect storage by account, year, and date with clean mailbox names, disk sizes, and date coverage (`YYYY-MM-DD -> YYYY-MM-DD`). Includes a metadata popup icon (`<i class="fa-solid fa-circle-info"></i>`) for on-disk file statistics and checksums.
+* **Mailboxes (`/mailboxes`):** Inspect storage by account, year, and date with clean mailbox paths (`MailBoxData/[account]`), disk sizes, and date coverage. Includes:
+  * **Top Row (Local Archive):** Displays mailbox on-disk path (`MailBoxData/newaeon_AT_mac_com`), email count, disk size, and on-disk metadata popup icon beside the browse button.
+  * **Second Row (On Server):** Indicates live status on remote mail server (`Server: username (host)`), live email count, disk size (`-`), date coverage (`Oldest → Present`), and a **Browse** button opening the live Server Email Browser.
+* **Server Email Browser (`/server-browser`):** Browse live external IMAP mailboxes:
+  * **Reverse Order Button:** 1-click toggle to sort and display oldest emails first (`Oldest First`), enabling older messages to be reviewed and archived first, along with a clickable sort toggle on the Date table header.
+  * **Folder View:** Toggle between `INBOX`, `Junk`, `Sent`, `Archive`, `Drafts` with message count badges.
+  * **Checkbox Selection:** Select individual emails or "Select All" for bulk archival.
+  * **Quick Domain Filters:** 1-click filters for `linkedin.com`, `uber.com`, `amazon.com`, `facebookmail.com`, `x.com`, etc.
+  * **Age Filtering:** Filter messages older than 1, 3, 6, or 12 months.
+  * **Interactive Archiving & Immediate Purge:** Ingest selected emails into single-mbox format, record to DuckDB with `is_archived = True`, and purge immediately from the remote server with automatic list refresh.
+  * **Archival Agent Modal:** Launch the background Archival Agent with custom filters and real-time job drawer progress.
 * **Emails Browser (`/emails`):** Wide-layout table with natural text wrapping and zero scrollbars. Features:
   * Filter by Category (`work`, `legal`, `banking`, `finance`, etc.), Search query, Date, Mailbox, or Crypto Wallets.
   * Status tabs for All vs. Threats.
@@ -329,7 +411,7 @@ http://127.0.0.1:5000
 * **Search (`/search`):** Natural language semantic search and keyword query matching.
 * **Whitelist (`/whitelist`):** Manage domain (`*@domain.com`) and exact email rules to prevent false alarms.
 * **Accounts (`/accounts`):** IMAP connection setup, OAuth 2.0 Device Flow authorization, and synchronization.
-* **AI Rescan Modal:** Select and trigger any combination of the three local AI agents with real-time SSE progress drawer tracking.
+* **AI Rescan Modal:** Select and trigger any combination of the local AI agents with real-time SSE progress drawer tracking.
 
 ---
 
@@ -339,16 +421,31 @@ MailData provides flexible CLI tools for offline batch operations, automation sc
 
 ### 1. Offline AI Agent Pipeline (`scripts/run_ai_agents.py`)
 
-Run the three local AI agents offline from your terminal without opening the web interface:
+Run the local AI agents offline from your terminal without opening the web interface:
 
 ```bash
-# Run all 3 agents (Threat Hunting, Categorization, Thread Insights)
+# Run all agents (Threat Hunting, Categorization, Thread Insights, Archival)
 python scripts/run_ai_agents.py --all --limit 50
 
 # Run specific agents
 python scripts/run_ai_agents.py --threats --limit 100
 python scripts/run_ai_agents.py --categorize --limit 100
 python scripts/run_ai_agents.py --threads --limit 25
+
+# Run Archival Agent: Bulk archive messages older than 3 months
+python scripts/run_ai_agents.py --archive --months 3
+
+# Run Archival Agent on specific account and folders
+python scripts/run_ai_agents.py --archive --account icloud_newaeon_mac_com --folders INBOX,Junk
+
+# Run Archival Agent: Archive by domain/email (LinkedIn, Uber, Amazon)
+python scripts/run_ai_agents.py --archive --domains linkedin.com,uber.com,amazon.com
+
+# Archive older than 12 months without deleting from server
+python scripts/run_ai_agents.py --archive --months 12 --no-delete-server
+
+# Run Archival Agent in Dry-Run mode (preview counts without downloading or deleting)
+python scripts/run_ai_agents.py --archive --months 6 --dry-run
 
 # Specify Ollama model and fallback
 python scripts/run_ai_agents.py --all --model gemma2:9b --fallback-model qwen2.5:7b
@@ -360,15 +457,22 @@ python scripts/run_ai_agents.py --all --continuous --interval 300
 #### CLI Flags for `run_ai_agents.py`:
 | Flag | Description | Default |
 | :--- | :--- | :--- |
-| `--all` | Run all three agents sequentially | `True` if no agent specified |
-| `--threats` | Run Threat Hunting Agent (phishing, extortion, fake invoices, OCR) | `False` |
-| `--categorize` | Run Categorization Agent (strictly separates Work/Legal & Banking/Finance) | `False` |
-| `--threads` | Run Thread Insights & Summarizer Agent | `False` |
-| `--limit <int>` | Maximum emails/threads to process per agent | `50` |
-| `--model <str>` | Preferred Ollama model | `gemma2:9b` |
-| `--fallback-model <str>` | Fallback Ollama model | `qwen2.5:7b` |
-| `--continuous` | Run continuously in a loop | `False` |
-| `--interval <int>` | Sleep interval in seconds between cycles in continuous mode | `300` |
+| `--all` | Runs all agents sequentially in a unified pipeline | `False` |
+| `--threats` | Executes Threat Hunting Agent (scans mbox files with OCR) | `False` |
+| `--categorize` | Executes Categorization Agent (`work`/`legal` & `banking`/`finance`) | `False` |
+| `--threads` | Executes Thread Insights & Summarizer Agent | `False` |
+| `--archive` | Executes Archival Agent (Bulk, Age, or Domain/Email) | `False` |
+| `--months <int>` | Filter messages older than 1, 3, 6, or 12 months | `None` |
+| `--domains <list>` | Comma-separated domains to archive (`linkedin.com,uber.com`) | `None` |
+| `--folders <list>` | Comma-separated server folders to scan (`INBOX,Junk,Archive`) | `None` |
+| `--account <str>` | Target account ID to archive (`all` for all accounts) | `all` |
+| `--dry-run` | Preview match counts without downloading or deleting | `False` |
+| `--no-delete-server` | Prevent purging messages from mail server after archival | `False` |
+| `--limit <int>` | Maximum records/messages to process per agent | `50` |
+| `--model <str>` | Preferred local Ollama model | `gemma2:9b` |
+| `--fallback-model <str>` | Secondary Ollama model if preferred is unavailable | `qwen2.5:7b` |
+| `--continuous` | Runs pipeline in a persistent background daemon loop | `False` |
+| `--interval <int>` | Seconds between cycles in continuous mode | `300` |
 
 ---
 

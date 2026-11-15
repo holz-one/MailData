@@ -32,10 +32,16 @@ Examples:
         """,
     )
 
-    parser.add_argument("--all", action="store_true", help="Run all 3 AI agents sequentially.")
+    parser.add_argument("--all", action="store_true", help="Run all AI agents sequentially.")
     parser.add_argument("--threads", action="store_true", help="Run Thread Insights & Summarization Agent.")
     parser.add_argument("--categorize", action="store_true", help="Run Granular Categorization Agent (Work/Legal & Banking/Finance).")
     parser.add_argument("--threats", action="store_true", help="Run Comprehensive Threat Hunting Agent.")
+    parser.add_argument("--archive", action="store_true", help="Run Archival Agent (Bulk, Age, or Domain/Email).")
+    parser.add_argument("--months", type=int, choices=[1, 3, 6, 12], help="Archive messages older than 1, 3, 6, or 12 months.")
+    parser.add_argument("--domains", type=str, help="Comma-separated domains/emails to archive (e.g. linkedin.com,uber.com,amazon.com).")
+    parser.add_argument("--account", type=str, default="all", help="Target account ID to archive (default: all).")
+    parser.add_argument("--no-delete-server", action="store_true", help="Do NOT delete messages from server after archiving.")
+    parser.add_argument("--dry-run", action="store_true", help="Simulate archival and preview counts without downloading or deleting.")
     parser.add_argument("--limit", type=int, default=50, help="Maximum items to process per agent (default: 50).")
     parser.add_argument("--model", type=str, default="gemma2:9b", help="Target Ollama model (default: gemma2:9b).")
     parser.add_argument("--fallback-model", type=str, default="qwen2.5:7b", help="Fallback Ollama model (default: qwen2.5:7b).")
@@ -52,10 +58,28 @@ Examples:
         selected_agents.append("categorizer")
     if args.threads:
         selected_agents.append("threads")
+    if args.archive:
+        selected_agents.append("archive")
 
-    # If --all or no specific agent chosen, default to all three
-    if args.all or not selected_agents:
+    # If --all or no specific agent chosen, default to the three continuous analysis agents
+    if args.all:
+        selected_agents = ["threats", "categorizer", "threads", "archive"]
+    elif not selected_agents:
         selected_agents = ["threats", "categorizer", "threads"]
+
+    archive_domain_list = (
+        [d.strip() for d in args.domains.split(",") if d.strip()]
+        if args.domains
+        else None
+    )
+
+    archive_kwargs = {
+        "account_id": args.account,
+        "months": args.months,
+        "domains": archive_domain_list,
+        "delete_from_server": not args.no_delete_server,
+        "dry_run": args.dry_run,
+    }
 
     print("=" * 68)
     print("  MailData • Local AI Multi-Agent Offline Pipeline")
@@ -93,6 +117,7 @@ Examples:
             agents=selected_agents,
             limit=args.limit,
             progress_callback=cli_progress,
+            **archive_kwargs,
         )
         elapsed = time.time() - start_time
         print("\n" + "=" * 68)

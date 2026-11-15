@@ -79,55 +79,55 @@
             </thead>
             <tbody class="divide-y divide-slate-800/60">
               {% for mb in mbox_list %}
-                <tr class="hover:bg-slate-800/40 transition">
+                <tr class="hover:bg-slate-800/40 transition {% if mb.is_server %}bg-slate-950/30{% endif %}">
                   <!-- Name & Source -->
                   <td class="px-6 py-3.5">
-                    <div class="font-medium text-white flex items-center gap-2">
-                      <i class="fa-regular fa-file-lines text-slate-400"></i>
-                      <span>{{ mb.clean_name }}</span>
-                      <button type="button"
-                              onclick="openMboxModal(this)"
-                              data-source="{{ mb.source }}"
-                              data-name="{{ mb.clean_name }}"
-                              data-count="{{ mb.count }}"
-                              data-size="{{ mb.disk_size }}"
-                              data-earliest="{{ mb.earliest_date or '' }}"
-                              data-latest="{{ mb.latest_date or '' }}"
-                              data-path="{{ mb.file_path }}"
-                              title="Mbox Store Metadata & On-Disk Info"
-                              class="text-slate-400 hover:text-sky-300 transition p-1 rounded hover:bg-slate-800 group">
-                        <i class="fa-solid fa-circle-info text-xs group-hover:scale-110 transition-transform"></i>
-                      </button>
-                    </div>
-                    <div class="text-xs text-slate-500 font-mono mt-0.5 truncate max-w-md" title="{{ mb.source }}">
-                      {{ mb.source }}
-                    </div>
+                    {% if mb.is_server %}
+                      <div class="font-medium text-sky-300 flex items-center gap-2">
+                        <i class="fa-solid fa-server text-sky-400"></i>
+                        <span class="font-mono text-xs sm:text-sm">Server: {{ mb.account_username }}</span>
+                      </div>
+                      <div class="text-[11px] text-slate-500 font-mono mt-0.5">
+                        {{ mb.account_host }} &bull; SSL IMAP
+                      </div>
+                    {% else %}
+                      <div class="font-medium text-white flex items-center gap-2">
+                        <i class="fa-solid fa-folder-tree text-indigo-400"></i>
+                        <span class="font-mono text-xs sm:text-sm">{{ mb.source }}</span>
+                      </div>
+                    {% endif %}
                   </td>
 
-                  <!-- Status & Badges (Indexed & Crypto Only) -->
+                  <!-- Status & Badges -->
                   <td class="px-4 py-3.5">
-                    <div class="flex flex-wrap items-center gap-1.5">
-                      {% if mb.in_db %}
-                        <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
-                          <i class="fa-solid fa-circle-check text-[9px] mr-1 text-indigo-400"></i>Indexed
-                        </span>
-                      {% else %}
-                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30" title="Present on disk, not yet loaded into DuckDB">
-                          <i class="fa-solid fa-hard-drive text-[10px] mr-1 text-amber-400"></i>On Disk Only
-                        </span>
-                      {% endif %}
+                    {% if mb.is_server %}
+                      <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                        <i class="fa-solid fa-cloud text-[10px] mr-1 text-sky-400"></i>On Server
+                      </span>
+                    {% else %}
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        {% if mb.in_db %}
+                          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                            <i class="fa-solid fa-circle-check text-[9px] mr-1 text-indigo-400"></i>Indexed
+                          </span>
+                        {% else %}
+                          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30" title="Present on disk, not yet loaded into DuckDB">
+                            <i class="fa-solid fa-hard-drive text-[10px] mr-1 text-amber-400"></i>On Disk Only
+                          </span>
+                        {% endif %}
 
-                      {% if mb.wallets_count > 0 %}
-                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                          <i class="fa-brands fa-bitcoin text-[10px] text-amber-400"></i> {{ mb.wallets_count }} Crypto
-                        </span>
-                      {% endif %}
-                    </div>
+                        {% if mb.wallets_count > 0 %}
+                          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                            <i class="fa-brands fa-bitcoin text-[10px] text-amber-400"></i> {{ mb.wallets_count }} Crypto
+                          </span>
+                        {% endif %}
+                      </div>
+                    {% endif %}
                   </td>
 
                   <!-- Count -->
                   <td class="px-4 py-3.5 text-right font-medium {% if mb.count > 0 %}text-white{% else %}text-slate-500{% endif %}">
-                    {{ "{:,}".format(mb.count) if mb.count > 0 else '—' }}
+                    {{ "{:,}".format(mb.count) if mb.count is not none else '—' }}
                   </td>
 
                   <!-- Disk Size -->
@@ -137,7 +137,9 @@
 
                   <!-- Date Coverage -->
                   <td class="px-4 py-3.5 text-xs text-slate-400 font-mono">
-                    {% if mb.earliest_date and mb.latest_date %}
+                    {% if mb.is_server %}
+                      <span>Oldest</span> &rarr; <span>Present</span>
+                    {% elif mb.earliest_date and mb.latest_date %}
                       <span>{{ mb.earliest_date }}</span> &rarr; <span>{{ mb.latest_date }}</span>
                     {% elif mb.latest_date %}
                       <span>{{ mb.latest_date }}</span>
@@ -149,27 +151,35 @@
                   <!-- Actions -->
                   <td class="px-6 py-3.5 text-right whitespace-nowrap">
                     <div class="inline-flex items-center gap-2 justify-end">
-                      <button type="button"
-                              onclick="openMboxModal(this)"
-                              data-source="{{ mb.source }}"
-                              data-name="{{ mb.clean_name }}"
-                              data-count="{{ mb.count }}"
-                              data-size="{{ mb.disk_size }}"
-                              data-earliest="{{ mb.earliest_date or '' }}"
-                              data-latest="{{ mb.latest_date or '' }}"
-                              data-path="{{ mb.file_path }}"
-                              title="Mbox Store Metadata & On-Disk Info"
-                              class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-sky-300 border border-slate-700 transition text-xs shadow-sm group">
-                        <i class="fa-solid fa-circle-info text-xs group-hover:scale-110 transition-transform"></i>
-                      </button>
-                      {% if mb.in_db and mb.count > 0 %}
-                        <a href="{{ url_for('main.emails', source=mb.source) }}" 
-                           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 text-xs font-medium text-slate-200 hover:bg-indigo-600 hover:text-white border border-slate-700 transition shadow-sm">
+                      {% if mb.is_server %}
+                        <a href="{{ url_for('server_browser.browser_page', account_id=mb.account_id) }}" 
+                           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-medium shadow-sm transition">
                           <span>Browse</span>
                           <i class="fa-solid fa-arrow-right text-[10px]"></i>
                         </a>
                       {% else %}
-                        <span class="text-xs text-slate-500 italic">Unindexed</span>
+                        <button type="button"
+                                onclick="openMboxModal(this)"
+                                data-source="{{ mb.source }}"
+                                data-name="{{ mb.clean_name }}"
+                                data-count="{{ mb.count }}"
+                                data-size="{{ mb.disk_size }}"
+                                data-earliest="{{ mb.earliest_date or '' }}"
+                                data-latest="{{ mb.latest_date or '' }}"
+                                data-path="{{ mb.file_path }}"
+                                title="Mbox Store Metadata & On-Disk Info"
+                                class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-sky-300 border border-slate-700 transition text-xs shadow-sm group">
+                          <i class="fa-solid fa-circle-info text-xs group-hover:scale-110 transition-transform"></i>
+                        </button>
+                        {% if mb.in_db and mb.count > 0 %}
+                          <a href="{{ url_for('main.emails', source=mb.source) }}" 
+                             class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 text-xs font-medium text-slate-200 hover:bg-indigo-600 hover:text-white border border-slate-700 transition shadow-sm">
+                            <span>Browse</span>
+                            <i class="fa-solid fa-arrow-right text-[10px]"></i>
+                          </a>
+                        {% else %}
+                          <span class="text-xs text-slate-500 italic">Unindexed</span>
+                        {% endif %}
                       {% endif %}
                     </div>
                   </td>

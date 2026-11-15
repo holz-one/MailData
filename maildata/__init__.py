@@ -5,6 +5,7 @@ from maildata.db import init_db
 from maildata.routes.main import main_bp
 from maildata.routes.search import search_bp
 from maildata.routes.accounts import accounts_bp
+from maildata.routes.server_browser import server_browser_bp
 
 
 def create_app() -> Flask:
@@ -18,6 +19,7 @@ def create_app() -> Flask:
     app.register_blueprint(main_bp)
     app.register_blueprint(search_bp)
     app.register_blueprint(accounts_bp)
+    app.register_blueprint(server_browser_bp)
 
     @app.teardown_appcontext
     def cleanup_resources(exception=None):

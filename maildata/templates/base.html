@@ -663,6 +663,9 @@
           const prevStatus = lastKnownJobStatuses[job.id];
           if (prevStatus === 'running' && job.status === 'completed') {
             showToast('success', `Completed: ${job.name}`, job.current_step);
+            if (job.type === 'archive' && (window.location.pathname.includes('/server-browser') || window.location.pathname.includes('/mailboxes'))) {
+              setTimeout(() => { window.location.reload(); }, 1200);
+            }
           } else if (prevStatus === 'running' && job.status === 'failed') {
             showToast('error', `Failed: ${job.name}`, job.error || 'Job encountered an error');
           }
@@ -790,24 +793,75 @@
       }
     }
 
-    function showToast(type, title, message) {
+    function showToast(arg1, arg2, arg3) {
       const container = document.getElementById('toast-container');
       if (!container) return;
 
+      let type = 'success';
+      let title = '';
+      let message = '';
+
+      if (arg3 !== undefined) {
+        // Called as showToast(type, title, message)
+        type = arg1 || 'success';
+        title = arg2 || '';
+        message = arg3 || '';
+      } else if (arg2 !== undefined) {
+        // Called with 2 arguments
+        if (arg2 === 'success' || arg2 === 'error' || arg2 === 'warning' || arg2 === 'info') {
+          // Called as showToast(text, type)
+          type = arg2;
+          title = arg1 || '';
+          message = '';
+        } else if (arg1 === 'success' || arg1 === 'error' || arg1 === 'warning' || arg1 === 'info') {
+          // Called as showToast(type, text)
+          type = arg1;
+          title = arg2 || '';
+          message = '';
+        } else {
+          type = 'info';
+          title = arg1 || '';
+          message = arg2 || '';
+        }
+      } else {
+        // Called with 1 argument: showToast(text)
+        type = 'success';
+        title = arg1 || '';
+        message = '';
+      }
+
+      // Prevent literal 'undefined' or 'null' strings from displaying
+      if (title === 'undefined' || title === 'null') title = '';
+      if (message === 'undefined' || message === 'null') message = '';
+
+      // If title is just a status keyword and message exists, normalize title
+      if (title.toLowerCase() === 'success' && message) {
+        title = 'Success';
+      } else if (title.toLowerCase() === 'error' && message) {
+        title = 'Error';
+      } else if (!title) {
+        title = type === 'success' ? 'Success' : (type === 'error' ? 'Error' : 'Notification');
+      }
+
+      const isSuccess = (type === 'success');
       const toast = document.createElement('div');
       toast.className = `p-3 rounded-lg border text-xs shadow-xl pointer-events-auto flex items-start gap-2.5 max-w-sm transition transform translate-y-2 opacity-0 duration-300 ${
-        type === 'success' 
+        isSuccess 
           ? 'bg-slate-900 border-emerald-500/40 text-emerald-200' 
           : 'bg-slate-900 border-rose-500/40 text-rose-200'
       }`;
 
+      const messageHtml = (message && message.trim() && message !== 'undefined' && message !== 'null')
+        ? `<div class="text-[11px] text-slate-300 mt-0.5 line-clamp-2">${message}</div>`
+        : '';
+
       toast.innerHTML = `
         <div class="text-base mt-0.5">
-          <i class="fa-solid ${type === 'success' ? 'fa-circle-check text-emerald-400' : 'fa-circle-exclamation text-rose-400'}"></i>
+          <i class="fa-solid ${isSuccess ? 'fa-circle-check text-emerald-400' : 'fa-circle-exclamation text-rose-400'}"></i>
         </div>
         <div class="flex-1 min-w-0">
           <div class="font-bold text-white">${title}</div>
-          <div class="text-[11px] text-slate-300 mt-0.5 line-clamp-2">${message}</div>
+          ${messageHtml}
         </div>
         <button onclick="this.parentElement.remove()" class="text-slate-400 hover:text-white text-sm">&times;</button>
       `;

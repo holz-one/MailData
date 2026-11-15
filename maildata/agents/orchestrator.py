@@ -11,6 +11,7 @@ from typing import Optional, Dict, Any, List, Callable
 from maildata.agents.thread_insights import ThreadInsightsAgent
 from maildata.agents.categorizer import CategorizationAgent
 from maildata.agents.threat_hunter import ThreatHuntingAgent
+from maildata.agents.archival_agent import ArchivalAgent
 
 logger = logging.getLogger("maildata.agents.orchestrator")
 
@@ -21,6 +22,7 @@ class AgentOrchestrator:
     1. ThreatHuntingAgent: scans *.mbox files for all threat categories.
     2. CategorizationAgent: classifies groupings with strict work/legal & banking/finance separation.
     3. ThreadInsightsAgent: summarizes conversation chains and extracts decisions & action items.
+    4. ArchivalAgent: archives messages in bulk, older than 1/3/6/12 months, or by domain.
 
     Agents can run individually, grouped in an offline batch, or continuously in the background.
     """
@@ -35,16 +37,18 @@ class AgentOrchestrator:
         self.threat_agent = ThreatHuntingAgent(preferred_model=preferred_model, fallback_model=fallback_model)
         self.categorizer_agent = CategorizationAgent(preferred_model=preferred_model, fallback_model=fallback_model)
         self.thread_agent = ThreadInsightsAgent(preferred_model=preferred_model, fallback_model=fallback_model)
+        self.archival_agent = ArchivalAgent(preferred_model=preferred_model, fallback_model=fallback_model)
 
     def run_pipeline(
         self,
         agents: Optional[List[str]] = None,
         limit: int = 100,
         progress_callback: Optional[Callable[[int, int, str], None]] = None,
+        **archive_kwargs,
     ) -> Dict[str, Any]:
         """
         Runs the specified agents sequentially (or all if none specified).
-        Valid agent names: 'threats', 'categorizer', 'threads'.
+        Valid agent names: 'threats', 'categorizer', 'threads', 'archive'.
         """
         selected = agents or ["threats", "categorizer", "threads"]
         results: Dict[str, Any] = {}
@@ -73,6 +77,11 @@ class AgentOrchestrator:
                 if progress_callback:
                     progress_callback(base_pct, 100, "Starting Thread Insights & Summarizer Agent...")
                 results["threads"] = self.thread_agent.run(limit=limit, progress_callback=sub_callback)
+
+            elif ag_name in ("archive", "archival"):
+                if progress_callback:
+                    progress_callback(base_pct, 100, "Starting Archival Agent (Bulk / Age / Domain)...")
+                results["archive"] = self.archival_agent.run(limit=limit, progress_callback=sub_callback, **archive_kwargs)
 
         if progress_callback:
             progress_callback(100, 100, "Offline AI agent pipeline execution completed.")

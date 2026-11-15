@@ -1,0 +1,590 @@
+{% extends "base.html" %}
+
+{% block title %}Server Email Browser &bull; {{ current_account.name if current_account else 'External Mail' }} &bull; MailData{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  <!-- Top Navigation & Header -->
+  <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-5">
+    <div class="space-y-1">
+      <div class="flex items-center gap-2">
+        <a href="{{ url_for('main.mailboxes') }}" class="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1 transition">
+          <i class="fa-solid fa-arrow-left text-[10px]"></i>
+          <span>Back to Mailboxes</span>
+        </a>
+        <span class="text-slate-600">&bull;</span>
+        <span class="text-xs text-slate-400">Live External IMAP Browser</span>
+      </div>
+      <h1 class="text-2xl font-bold text-white flex items-center gap-2.5">
+        <i class="fa-solid fa-server text-sky-400"></i>
+        <span>{{ current_account.name if current_account else 'Server Email Browser' }}</span>
+        {% if current_account %}
+          <span class="text-xs font-mono font-normal bg-sky-500/15 text-sky-300 px-2.5 py-0.5 rounded-full border border-sky-500/30">
+            {{ current_account.username }}
+          </span>
+        {% endif %}
+      </h1>
+      <p class="text-xs text-slate-400">
+        Browse live emails on remote mail server by folder, select items with checkboxes to archive into local single-mbox store, or run automated bulk archival.
+      </p>
+    </div>
+
+    <!-- Account Switcher & Agent Button -->
+    <div class="flex flex-wrap items-center gap-3">
+      {% if accounts|length > 1 %}
+        <div class="relative">
+          <select onchange="window.location.href='{{ url_for('server_browser.browser_page') }}?account_id=' + this.value + '&order={{ order }}'" 
+                  class="bg-slate-900 border border-slate-800 text-slate-200 text-xs rounded-xl px-3 py-2 pr-8 focus:ring-1 focus:ring-sky-500 focus:outline-none">
+            {% for acc in accounts %}
+              <option value="{{ acc.id }}" {% if current_account and current_account.id == acc.id %}selected{% endif %}>
+                {{ acc.name }} ({{ acc.username }})
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+      {% endif %}
+
+      <!-- Reverse Order (Oldest First) Button -->
+      {% if order == 'asc' %}
+        <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=current_folder, order='desc', domain=domain_filter, search=search_query, months=age_months) }}" 
+           class="px-3 py-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-xs font-semibold rounded-xl border border-amber-500/40 shadow-sm transition flex items-center gap-1.5" 
+           title="Currently showing Oldest emails first. Click to switch to Newest first.">
+          <i class="fa-solid fa-arrow-up-wide-short text-amber-400"></i>
+          <span>Oldest First (Active)</span>
+        </a>
+      {% else %}
+        <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=current_folder, order='asc', domain=domain_filter, search=search_query, months=age_months) }}" 
+           class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl border border-slate-700 shadow-sm transition flex items-center gap-1.5" 
+           title="Click to reverse order so older emails are listed first to be archived first.">
+          <i class="fa-solid fa-arrow-down-wide-short text-slate-400"></i>
+          <span>Reverse Order (Oldest First)</span>
+        </a>
+      {% endif %}
+
+      <button onclick="refreshServerList()" id="btn-refresh-list" 
+              class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl border border-slate-700 shadow-sm transition flex items-center gap-1.5" 
+              title="Refresh live server messages">
+        <i class="fa-solid fa-arrows-rotate text-[11px]" id="spin-refresh-icon"></i>
+        <span>Refresh</span>
+      </button>
+
+      <button onclick="openArchivalAgentModal()" 
+              class="px-3.5 py-2 bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white text-xs font-semibold rounded-xl shadow transition flex items-center gap-2">
+        <i class="fa-solid fa-robot"></i>
+        <span>Archival Agent</span>
+      </button>
+    </div>
+  </div>
+
+  {% if error %}
+    <div class="p-4 rounded-xl bg-rose-950/40 border border-rose-500/50 text-rose-200 text-sm flex items-center gap-3">
+      <i class="fa-solid fa-triangle-exclamation text-rose-400 text-lg"></i>
+      <div>
+        <p class="font-semibold">Unable to load server emails</p>
+        <p class="text-xs text-rose-300 mt-0.5">{{ error }}</p>
+      </div>
+    </div>
+  {% endif %}
+
+  <!-- Folder Tabs (View by Folder) -->
+  <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-3 shadow-sm">
+    <div class="flex items-center justify-between mb-2 px-1">
+      <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+        <i class="fa-solid fa-folder-tree text-sky-400"></i> Server Folders
+      </span>
+      <span class="text-xs text-slate-500 font-mono">
+        Total Matching: <strong class="text-white">{{ "{:,}".format(total_messages) }}</strong>
+      </span>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      {% for f in folders %}
+        {% set is_active = (f.folder == current_folder) %}
+        <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=f.folder, order=order) }}" 
+           class="px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-2 border 
+                  {% if is_active %}bg-sky-600 text-white border-sky-500 shadow-sm
+                  {% else %}bg-slate-800/80 text-slate-300 hover:text-white hover:bg-slate-800 border-slate-700/80{% endif %}">
+          <span>{{ f.folder }}</span>
+          <span class="text-[10px] px-1.5 py-0.2 rounded-full font-mono 
+                       {% if is_active %}bg-white/20 text-white{% else %}bg-slate-900 text-slate-400{% endif %}">
+            {{ "{:,}".format(f.messages) }}
+          </span>
+          {% if f.unseen and f.unseen > 0 %}
+            <span class="w-2 h-2 rounded-full bg-amber-400" title="{{ f.unseen }} unread"></span>
+          {% endif %}
+        </a>
+      {% endfor %}
+    </div>
+  </div>
+
+  <!-- Filter & Search Toolbar -->
+  <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 space-y-3 shadow-sm">
+    <form method="GET" action="{{ url_for('server_browser.browser_page') }}" class="grid grid-cols-1 md:grid-cols-4 gap-3">
+      <input type="hidden" name="account_id" value="{{ current_account.id if current_account else '' }}">
+      <input type="hidden" name="folder" value="{{ current_folder }}">
+      <input type="hidden" name="order" value="{{ order }}">
+
+      <!-- Search Subject -->
+      <div class="relative md:col-span-2">
+        <i class="fa-solid fa-magnifying-glass absolute left-3 top-2.5 text-slate-500 text-xs"></i>
+        <input type="text" name="search" value="{{ search_query or '' }}" placeholder="Search subject on server..." 
+               class="w-full bg-slate-950 border border-slate-800 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500">
+      </div>
+
+      <!-- Domain / Sender Filter -->
+      <div>
+        <input type="text" name="domain" value="{{ domain_filter or '' }}" placeholder="Filter sender domain (e.g. linkedin.com)..." 
+               class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500">
+      </div>
+
+      <!-- Age Filter -->
+      <div class="flex items-center gap-2">
+        <select name="months" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-300 focus:outline-none focus:border-sky-500">
+          <option value="" {% if not age_months %}selected{% endif %}>All Dates</option>
+          <option value="1" {% if age_months == '1' %}selected{% endif %}>Older than 1 month</option>
+          <option value="3" {% if age_months == '3' %}selected{% endif %}>Older than 3 months</option>
+          <option value="6" {% if age_months == '6' %}selected{% endif %}>Older than 6 months</option>
+          <option value="12" {% if age_months == '12' %}selected{% endif %}>Older than 12 months</option>
+        </select>
+        <button type="submit" class="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-semibold transition shrink-0">
+          Filter
+        </button>
+      </div>
+    </form>
+
+    <!-- Quick Domain Preset Badges -->
+    <div class="flex flex-wrap items-center gap-1.5 text-[11px] pt-1 border-t border-slate-800/60">
+      <span class="text-slate-500 mr-1">Quick Domain Filters:</span>
+      {% set presets = [
+        ('linkedin.com', 'LinkedIn', 'fa-brands fa-linkedin text-sky-400'),
+        ('uber.com', 'Uber', 'fa-solid fa-car text-slate-300'),
+        ('amazon.com', 'Amazon', 'fa-brands fa-amazon text-amber-400'),
+        ('facebookmail.com', 'Facebook', 'fa-brands fa-facebook text-blue-400'),
+        ('x.com', 'Twitter / X', 'fa-brands fa-x-twitter text-slate-200'),
+        ('github.com', 'GitHub', 'fa-brands fa-github text-slate-200')
+      ] %}
+      {% for dom, label, icon in presets %}
+        <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=current_folder, domain=dom, order=order) }}" 
+           class="px-2.5 py-1 rounded-md border text-[11px] flex items-center gap-1.5 transition 
+                  {% if domain_filter == dom %}bg-sky-500/20 text-sky-300 border-sky-500/40{% else %}bg-slate-950 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700{% endif %}">
+          <i class="{{ icon }} text-[10px]"></i>
+          <span>{{ label }}</span>
+        </a>
+      {% endfor %}
+      {% if domain_filter or search_query or age_months %}
+        <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=current_folder, order=order) }}" 
+           class="text-[11px] text-rose-400 hover:underline ml-2">
+          Clear Filters
+        </a>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Bulk Action Bar (Fixed/Sticky when items are checked) -->
+  <div id="bulk-action-bar" class="bg-indigo-950/80 border border-indigo-500/40 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
+    <div class="flex items-center gap-3">
+      <span class="text-xs font-semibold text-indigo-200 flex items-center gap-2">
+        <i class="fa-solid fa-list-check text-indigo-400"></i>
+        <span>Selected: <strong id="selected-count" class="text-white">0</strong> emails</span>
+      </span>
+      <span class="text-slate-600">&bull;</span>
+      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/60 border border-emerald-800/60 text-emerald-300 text-xs font-medium">
+        <i class="fa-solid fa-trash-can text-emerald-400 text-[10px]"></i>
+        <span>Purge from server right away</span>
+      </span>
+      {% if order == 'asc' %}
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-950/60 border border-amber-800/60 text-amber-300 text-xs font-medium" title="Oldest emails are listed first for archival">
+          <i class="fa-solid fa-arrow-up-wide-short text-amber-400 text-[10px]"></i>
+          <span>Oldest First</span>
+        </span>
+      {% endif %}
+    </div>
+
+    <div class="flex items-center gap-2">
+      <button onclick="deselectAll()" class="px-2.5 py-1 text-xs text-slate-400 hover:text-white rounded transition">
+        Deselect
+      </button>
+      <button onclick="archiveSelected()" id="btn-archive-selected" 
+              class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg shadow transition flex items-center gap-2">
+        <i class="fa-solid fa-box-archive"></i>
+        <span>Archive Selected</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Server Emails Table -->
+  <div class="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden shadow-sm">
+    <div class="overflow-x-auto">
+      <table class="table-fixed w-full text-left text-sm text-slate-300">
+        <thead class="bg-slate-950/70 text-xs uppercase font-medium text-slate-400 border-b border-slate-800/80">
+          <tr>
+            <th scope="col" class="w-12 px-4 py-3 text-center">
+              <input type="checkbox" id="select-all-checkbox" onchange="toggleSelectAll(this)" 
+                     class="rounded border-slate-700 bg-slate-900 text-indigo-600 focus:ring-0 cursor-pointer">
+            </th>
+            <th scope="col" class="w-32 px-4 py-3">
+              <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=current_folder, order='desc' if order == 'asc' else 'asc', domain=domain_filter, search=search_query, months=age_months) }}" 
+                 class="inline-flex items-center gap-1.5 text-slate-400 hover:text-white transition group"
+                 title="Click to toggle Date Order (Currently {{ 'Oldest First' if order == 'asc' else 'Newest First' }})">
+                <span>Date</span>
+                {% if order == 'asc' %}
+                  <i class="fa-solid fa-arrow-up-wide-short text-amber-400 text-xs"></i>
+                  <span class="text-[10px] text-amber-400 font-mono normal-case tracking-normal">(Oldest)</span>
+                {% else %}
+                  <i class="fa-solid fa-arrow-down-wide-short text-sky-400 text-xs"></i>
+                  <span class="text-[10px] text-sky-400 font-mono normal-case tracking-normal">(Newest)</span>
+                {% endif %}
+              </a>
+            </th>
+            <th scope="col" class="w-64 px-4 py-3">Sender</th>
+            <th scope="col" class="px-4 py-3">Subject</th>
+            <th scope="col" class="w-32 px-4 py-3">Status</th>
+            <th scope="col" class="w-28 px-4 py-3 text-right">Action</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800/60" id="emails-table-body">
+          {% if emails %}
+            {% for e in emails %}
+              <tr class="hover:bg-slate-800/40 transition email-row" id="row-{{ e.uid }}" data-uid="{{ e.uid }}">
+                <!-- Checkbox -->
+                <td class="w-12 px-4 py-3.5 text-center">
+                  <input type="checkbox" class="email-checkbox rounded border-slate-700 bg-slate-900 text-indigo-600 focus:ring-0 cursor-pointer" 
+                         value="{{ e.uid }}" onchange="updateSelectedCount()">
+                </td>
+
+                <!-- Date -->
+                <td class="w-28 px-4 py-3.5 text-xs text-slate-400 font-mono whitespace-nowrap">
+                  {{ e.date or '—' }}
+                </td>
+
+                <!-- Sender -->
+                <td class="w-64 px-4 py-3.5 text-xs font-medium text-slate-200 truncate" title="{{ e.sender }}">
+                  {{ e.sender }}
+                </td>
+
+                <!-- Subject -->
+                <td class="px-4 py-3.5 text-xs text-slate-100 break-words">
+                  <span class="font-medium hover:text-sky-300 transition">{{ e.subject }}</span>
+                </td>
+
+                <!-- Status -->
+                <td class="w-32 px-4 py-3.5">
+                  <div id="status-badge-{{ e.uid }}">
+                    {% if e.is_archived_locally %}
+                      <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                        <i class="fa-solid fa-circle-check text-[9px] mr-1 text-emerald-400"></i>Archived
+                      </span>
+                    {% else %}
+                      <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                        <i class="fa-solid fa-cloud text-[9px] mr-1 text-sky-400"></i>On Server
+                      </span>
+                    {% endif %}
+                  </div>
+                </td>
+
+                <!-- Action -->
+                <td class="w-28 px-4 py-3.5 text-right whitespace-nowrap">
+                  <div id="action-btn-{{ e.uid }}">
+                    <button onclick="archiveSingle('{{ e.uid }}')" 
+                            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-800 hover:bg-emerald-600 text-slate-300 hover:text-white border border-slate-700 transition text-xs shadow-sm">
+                      <i class="fa-solid fa-box-archive text-[10px]"></i>
+                      <span>Archive</span>
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            {% endfor %}
+          {% else %}
+            <tr>
+              <td colspan="6" class="px-6 py-12 text-center text-slate-500 text-xs">
+                <i class="fa-regular fa-folder-open text-3xl mb-2 block"></i>
+                No emails found in '{{ current_folder }}' matching your filters.
+              </td>
+            </tr>
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Pagination -->
+    {% if total_pages > 1 %}
+      <div class="px-6 py-4 bg-slate-950/60 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
+        <div>
+          Showing page <span class="font-semibold text-white">{{ page }}</span> of <span class="font-semibold text-white">{{ total_pages }}</span>
+        </div>
+        <div class="flex items-center gap-2">
+          {% if page > 1 %}
+            <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=current_folder, page=page-1, per_page=per_page, domain=domain_filter, search=search_query, months=age_months, order=order) }}" 
+               class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition">
+              <i class="fa-solid fa-chevron-left mr-1"></i> Previous
+            </a>
+          {% endif %}
+          {% if page < total_pages %}
+            <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=current_folder, page=page+1, per_page=per_page, domain=domain_filter, search=search_query, months=age_months, order=order) }}" 
+               class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition">
+              Next <i class="fa-solid fa-chevron-right ml-1"></i>
+            </a>
+          {% endif %}
+        </div>
+      </div>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Archival Agent Modal -->
+<div id="archival-agent-modal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+  <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl relative">
+    <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-lg bg-sky-500/10 border border-sky-500/20 text-sky-400 flex items-center justify-center">
+          <i class="fa-solid fa-robot"></i>
+        </div>
+        <h3 class="text-base font-bold text-white">AI Archival Agent</h3>
+      </div>
+      <button onclick="closeArchivalAgentModal()" class="text-slate-400 hover:text-white text-lg">&times;</button>
+    </div>
+
+    <div class="mt-4 space-y-4 text-xs">
+      <p class="text-slate-400">
+        Configure the local AI agent to automatically archive messages in bulk from external mailboxes into single-mbox files and DuckDB.
+      </p>
+
+      <!-- Account Selection -->
+      <div>
+        <label class="block text-slate-300 font-semibold mb-1">Target Account</label>
+        <select id="agent-account-id" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white">
+          <option value="{{ current_account.id if current_account else '' }}">Current Account ({{ current_account.name if current_account else '' }})</option>
+          <option value="all">All Configured Accounts</option>
+        </select>
+      </div>
+
+      <!-- Age Criteria -->
+      <div>
+        <label class="block text-slate-300 font-semibold mb-1">Age Filter</label>
+        <select id="agent-months" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white">
+          <option value="">Bulk Archive (Any Age)</option>
+          <option value="1">Older than 1 Month</option>
+          <option value="3" selected>Older than 3 Months</option>
+          <option value="6">Older than 6 Months</option>
+          <option value="12">Older than 12 Months (1 Year)</option>
+        </select>
+      </div>
+
+      <!-- Domain Filtering -->
+      <div>
+        <label class="block text-slate-300 font-semibold mb-1">Target Domain / Sender (Optional)</label>
+        <input type="text" id="agent-domains" placeholder="e.g. linkedin.com, uber.com, amazon.com, twitter.com" 
+               class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white placeholder-slate-500">
+        <p class="text-[11px] text-slate-500 mt-1">Comma-separated domains or leave blank to archive all matching age.</p>
+      </div>
+
+      <!-- Purge notice -->
+      <div class="pt-2">
+        <span class="inline-flex items-center gap-2 text-emerald-300 text-xs font-medium bg-emerald-950/40 border border-emerald-800/60 px-3 py-1.5 rounded-lg w-full">
+          <i class="fa-solid fa-trash-can text-emerald-400"></i>
+          <span>Archived messages are purged from server right away</span>
+        </span>
+      </div>
+
+      <!-- Dry Run toggle -->
+      <div>
+        <label class="flex items-center gap-2 cursor-pointer text-slate-300">
+          <input type="checkbox" id="agent-dry-run" class="rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-0">
+          <span class="text-amber-300">Dry Run (Preview count without downloading or deleting)</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="mt-6 flex justify-end gap-2.5">
+      <button onclick="closeArchivalAgentModal()" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-white bg-slate-800 hover:bg-slate-700 transition">
+        Cancel
+      </button>
+      <button onclick="triggerArchivalAgent()" id="btn-start-agent" class="px-4 py-2 rounded-xl text-xs font-semibold text-white bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 shadow transition flex items-center gap-2">
+        <i class="fa-solid fa-play"></i>
+        <span>Start Archival</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<script>
+const currentAccountId = "{{ current_account.id if current_account else '' }}";
+const currentFolder = "{{ current_folder }}";
+
+function updateSelectedCount() {
+  const checkboxes = document.querySelectorAll('.email-checkbox:checked');
+  const count = checkboxes.length;
+  document.getElementById('selected-count').textContent = count;
+  
+  const bar = document.getElementById('bulk-action-bar');
+  if (count > 0) {
+    bar.classList.remove('opacity-60');
+  } else {
+    document.getElementById('select-all-checkbox').checked = false;
+  }
+}
+
+function toggleSelectAll(master) {
+  const checkboxes = document.querySelectorAll('.email-checkbox');
+  checkboxes.forEach(cb => cb.checked = master.checked);
+  updateSelectedCount();
+}
+
+function deselectAll() {
+  document.getElementById('select-all-checkbox').checked = false;
+  const checkboxes = document.querySelectorAll('.email-checkbox');
+  checkboxes.forEach(cb => cb.checked = false);
+  updateSelectedCount();
+}
+
+function refreshServerList() {
+  const icon = document.getElementById('spin-refresh-icon');
+  const btn = document.getElementById('btn-refresh-list');
+  if (icon) icon.classList.add('fa-spin');
+  if (btn) btn.disabled = true;
+  window.location.reload();
+}
+
+async function archiveSingle(uid) {
+  const btnContainer = document.getElementById(`action-btn-${uid}`);
+  const statusBadge = document.getElementById(`status-badge-${uid}`);
+
+  btnContainer.innerHTML = '<span class="text-xs text-sky-400"><i class="fa-solid fa-spinner fa-spin mr-1"></i>Archiving & Purging...</span>';
+
+  try {
+    const res = await fetch('/api/server/archive', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        account_id: currentAccountId,
+        folder: currentFolder,
+        uids: [uid],
+        delete_from_server: true
+      })
+    });
+    const data = await res.json();
+    if (data.success) {
+      statusBadge.innerHTML = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"><i class="fa-solid fa-check text-[9px] mr-1 text-emerald-400"></i>Archived & Purged</span>';
+      btnContainer.innerHTML = '<span class="text-xs text-emerald-400 font-medium"><i class="fa-solid fa-check mr-1"></i>Purged</span>';
+      const row = document.getElementById(`row-${uid}`);
+      if (row) {
+        row.classList.add('opacity-30', 'bg-emerald-950/20');
+      }
+      showToast('success', 'Email archived and purged from server right away. Refreshing list...');
+      setTimeout(() => {
+        window.location.reload();
+      }, 700);
+    } else {
+      btnContainer.innerHTML = `<button onclick="archiveSingle('${uid}')" class="text-xs text-rose-400 hover:underline">Retry</button>`;
+      showToast('error', data.message || 'Error archiving email');
+    }
+  } catch (err) {
+    btnContainer.innerHTML = `<button onclick="archiveSingle('${uid}')" class="text-xs text-rose-400 hover:underline">Retry</button>`;
+    showToast('error', `Error: ${err.message}`);
+  }
+}
+
+async function archiveSelected() {
+  const checked = Array.from(document.querySelectorAll('.email-checkbox:checked')).map(cb => cb.value);
+  if (checked.length === 0) {
+    alert('Please select at least one email to archive.');
+    return;
+  }
+
+  const confirmMsg = `Archive and purge ${checked.length} email(s) from server immediately?`;
+  if (!confirm(confirmMsg)) return;
+
+  const btn = document.getElementById('btn-archive-selected');
+  const originalHtml = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i> Archiving & Purging...';
+
+  try {
+    const res = await fetch('/api/server/archive', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        account_id: currentAccountId,
+        folder: currentFolder,
+        uids: checked,
+        delete_from_server: true
+      })
+    });
+    const data = await res.json();
+    if (data.success) {
+      (data.archived_uids || []).forEach(uid => {
+        const badge = document.getElementById(`status-badge-${uid}`);
+        if (badge) {
+          badge.innerHTML = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"><i class="fa-solid fa-check text-[9px] mr-1 text-emerald-400"></i>Archived & Purged</span>';
+        }
+        const actionBtn = document.getElementById(`action-btn-${uid}`);
+        if (actionBtn) {
+          actionBtn.innerHTML = '<span class="text-xs text-emerald-400 font-medium"><i class="fa-solid fa-check mr-1"></i>Purged</span>';
+        }
+        const row = document.getElementById(`row-${uid}`);
+        if (row) {
+          row.classList.add('opacity-30', 'bg-emerald-950/20');
+        }
+      });
+      deselectAll();
+      showToast('success', (data.message || `Archived and purged ${data.archived_count} email(s) from server right away!`) + ' Refreshing list...');
+      setTimeout(() => {
+        window.location.reload();
+      }, 800);
+    } else {
+      showToast('error', data.message || 'Error executing bulk archival');
+    }
+  } catch (err) {
+    showToast('error', `Error: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = originalHtml;
+  }
+}
+
+function openArchivalAgentModal() {
+  document.getElementById('archival-agent-modal').classList.remove('hidden');
+}
+
+function closeArchivalAgentModal() {
+  document.getElementById('archival-agent-modal').classList.add('hidden');
+}
+
+async function triggerArchivalAgent() {
+  const accountId = document.getElementById('agent-account-id').value;
+  const months = document.getElementById('agent-months').value;
+  const domains = document.getElementById('agent-domains').value;
+  const dryRun = document.getElementById('agent-dry-run').checked;
+
+  const btn = document.getElementById('btn-start-agent');
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i> Enqueueing Agent...';
+
+  try {
+    const res = await fetch('/api/agents/archive', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        account_id: accountId,
+        months: months ? parseInt(months) : null,
+        domains: domains ? domains.split(',').map(d => d.trim()).filter(Boolean) : [],
+        delete_from_server: true,
+        dry_run: dryRun
+      })
+    });
+    const data = await res.json();
+    closeArchivalAgentModal();
+    if (data.success) {
+      toggleJobDrawer();
+      showToast('success', 'Archival Agent Queued', 'Archival task successfully started in background queue.');
+    } else {
+      showToast('error', 'Archival Agent Failed', data.message || 'Error starting Archival Agent');
+    }
+  } catch (err) {
+    showToast('error', 'Request Failed', err.message);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="fa-solid fa-play"></i> <span>Start Archival</span>';
+  }
+}
+</script>
+{% endblock %}
