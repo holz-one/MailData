@@ -54,6 +54,22 @@ def init_db(con: duckdb.DuckDBPyConnection | None = None) -> None:
         );
     """)
 
+    # Columns added after the original schema. Existing databases already have
+    # them; fresh databases need them for threading, archival and scam scoring.
+    for column_def in (
+        "is_suspicious BOOLEAN DEFAULT FALSE",
+        "scam_type VARCHAR",
+        "scam_confidence DOUBLE DEFAULT 0.0",
+        "scam_analysis VARCHAR",
+        "is_archived BOOLEAN DEFAULT FALSE",
+        "message_id VARCHAR",
+        "in_reply_to VARCHAR",
+        "thread_id VARCHAR",
+        "clean_body VARCHAR",
+        "thread_depth INTEGER DEFAULT 0",
+    ):
+        con.execute(f"ALTER TABLE emails ADD COLUMN IF NOT EXISTS {column_def};")
+
     # 2. Email Accounts table (iCloud, Gmail, Hotmail, etc.)
     con.execute("""
         CREATE TABLE IF NOT EXISTS accounts (

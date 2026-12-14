@@ -19,3 +19,5 @@ build/
 MailBoxData/
 mail/
 private_docs/
+.pytest_cache/
+.ruff_cache/
