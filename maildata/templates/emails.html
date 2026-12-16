@@ -124,6 +124,9 @@
       <table class="w-full table-fixed text-left text-xs text-slate-300">
         <thead class="text-slate-400 border-b border-slate-800 bg-slate-950/60 uppercase font-mono text-[11px]">
           <tr>
+            <th class="py-3 px-3 w-10 text-center">
+              <input type="checkbox" id="select-all-emails" onchange="toggleSelectAllEmails(this)" class="rounded bg-slate-900 border-slate-700 text-cyan-500 focus:ring-0 cursor-pointer" title="Select all on this page">
+            </th>
             <th class="py-3 px-4 w-32 sm:w-36 whitespace-nowrap">Date</th>
             <th class="py-3 px-4 w-44 sm:w-56 md:w-64">Sender & Recipient</th>
             <th class="py-3 px-4">Subject & Snippet</th>
@@ -133,6 +136,13 @@
         <tbody class="divide-y divide-slate-800/60">
           {% for em in emails %}
           <tr class="hover:bg-slate-800/40 transition">
+            <!-- Checkbox -->
+            <td class="py-3.5 px-3 text-center align-top w-10">
+              <input type="checkbox" class="email-select-cb rounded bg-slate-900 border-slate-700 text-cyan-500 focus:ring-0 cursor-pointer" 
+                     value="{{ em.id }}" 
+                     onchange="updateEmailSelectionBar()">
+            </td>
+
             <!-- Date -->
             <td class="py-3.5 px-4 font-mono text-slate-400 whitespace-nowrap align-top w-32 sm:w-36">
               {{ em.date[:16] if em.date else '-' }}
@@ -230,7 +240,7 @@
           </tr>
           {% else %}
           <tr>
-            <td colspan="4" class="py-12 text-center text-slate-500">
+            <td colspan="5" class="py-12 text-center text-slate-500">
               <i class="fa-regular fa-folder-open text-3xl mb-2 block"></i>
               No emails matching your filter criteria.
             </td>
@@ -265,4 +275,169 @@
     {% endif %}
   </div>
 </div>
+
+<!-- Floating Batch Selection Action Bar for DuckLake Archival -->
+<div id="email-selection-bar" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 hidden bg-slate-900/95 border border-cyan-500/50 shadow-2xl rounded-2xl px-5 py-3 flex items-center gap-4 text-xs text-white backdrop-blur-md">
+  <div class="flex items-center gap-2">
+    <span class="w-2 h-2 rounded-full bg-cyan-400 animate-pulse"></span>
+    <span class="font-bold text-cyan-300 font-mono" id="selected-email-count">0</span>
+    <span class="text-slate-300">emails selected</span>
+  </div>
+
+  <div class="h-4 w-px bg-slate-700"></div>
+
+  <button type="button" onclick="openLakehouseBatchModal()" 
+          class="px-3.5 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white font-semibold rounded-lg shadow transition flex items-center gap-1.5">
+    <i class="fa-solid fa-water text-xs"></i>
+    <span>Archive to DuckLake</span>
+  </button>
+
+  <button type="button" onclick="clearEmailSelection()" 
+          class="text-slate-400 hover:text-white transition text-xs">
+    Clear
+  </button>
+</div>
+
+<!-- DuckLake Batch Archival Modal -->
+<div id="lakehouse-batch-modal" class="fixed inset-0 z-50 hidden bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+    <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+      <h3 class="text-sm font-bold text-white flex items-center gap-2">
+        <i class="fa-solid fa-water text-cyan-400"></i>
+        <span>Archive Selected to DuckLake</span>
+      </h3>
+      <button onclick="closeLakehouseBatchModal()" class="text-slate-400 hover:text-white text-lg">&times;</button>
+    </div>
+
+    <p class="text-xs text-slate-300 leading-relaxed">
+      You are about to archive <strong id="batch-modal-count" class="text-cyan-300 font-mono">0</strong> selected email(s) into the DuckLake analytical service.
+    </p>
+
+    <div class="space-y-3 pt-2">
+      <label class="flex items-center gap-2.5 p-2.5 rounded-lg bg-slate-950 border border-slate-800 hover:border-slate-700 cursor-pointer text-xs">
+        <input type="checkbox" id="batch-upload-warehouse" checked class="rounded bg-slate-900 border-slate-700 text-cyan-500 focus:ring-0">
+        <div>
+          <span class="text-slate-200 font-semibold block">Upload raw .mbox files to Warehouse</span>
+          <span class="text-slate-400 text-[11px] block mt-0.5">Saves original RFC 822 files into /srv/Warehouse/maildata/</span>
+        </div>
+      </label>
+
+      <label class="flex items-center gap-2.5 p-2.5 rounded-lg bg-slate-950 border border-slate-800 hover:border-slate-700 cursor-pointer text-xs">
+        <input type="checkbox" id="batch-move-delete-local" class="rounded bg-slate-900 border-slate-700 text-rose-500 focus:ring-0">
+        <div>
+          <span class="text-rose-300 font-semibold block flex items-center gap-1">
+            <i class="fa-solid fa-trash-can text-rose-400"></i> Move & Delete local .mbox files
+          </span>
+          <span class="text-slate-400 text-[11px] block mt-0.5">Reclaims local disk storage after uploading</span>
+        </div>
+      </label>
+    </div>
+
+    <div class="pt-3 border-t border-slate-800 flex justify-end gap-2">
+      <button type="button" onclick="closeLakehouseBatchModal()" class="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-medium">
+        Cancel
+      </button>
+      <button type="button" onclick="submitLakehouseBatchArchive()" id="btn-submit-batch-archive" class="px-4 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5">
+        <i class="fa-solid fa-cloud-arrow-up"></i>
+        <span>Archive Now</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<script>
+function getSelectedEmailIds() {
+  const checkboxes = document.querySelectorAll('.email-select-cb:checked');
+  return Array.from(checkboxes).map(cb => cb.value);
+}
+
+function updateEmailSelectionBar() {
+  const selected = getSelectedEmailIds();
+  const bar = document.getElementById('email-selection-bar');
+  const countEl = document.getElementById('selected-email-count');
+  const selectAllCb = document.getElementById('select-all-emails');
+  const allCbs = document.querySelectorAll('.email-select-cb');
+
+  countEl.innerText = selected.length;
+  if (selected.length > 0) {
+    bar.classList.remove('hidden');
+  } else {
+    bar.classList.add('hidden');
+  }
+
+  if (selectAllCb && allCbs.length > 0) {
+    selectAllCb.checked = (selected.length === allCbs.length);
+  }
+}
+
+function toggleSelectAllEmails(masterCb) {
+  const allCbs = document.querySelectorAll('.email-select-cb');
+  allCbs.forEach(cb => { cb.checked = masterCb.checked; });
+  updateEmailSelectionBar();
+}
+
+function clearEmailSelection() {
+  const allCbs = document.querySelectorAll('.email-select-cb');
+  allCbs.forEach(cb => { cb.checked = false; });
+  const selectAllCb = document.getElementById('select-all-emails');
+  if (selectAllCb) selectAllCb.checked = false;
+  updateEmailSelectionBar();
+}
+
+function openLakehouseBatchModal() {
+  const selected = getSelectedEmailIds();
+  if (selected.length === 0) return;
+  document.getElementById('batch-modal-count').innerText = selected.length;
+  document.getElementById('lakehouse-batch-modal').classList.remove('hidden');
+}
+
+function closeLakehouseBatchModal() {
+  document.getElementById('lakehouse-batch-modal').classList.add('hidden');
+}
+
+async function submitLakehouseBatchArchive() {
+  const selected = getSelectedEmailIds();
+  if (selected.length === 0) return;
+
+  const uploadWarehouse = document.getElementById('batch-upload-warehouse').checked;
+  const moveDeleteLocal = document.getElementById('batch-move-delete-local').checked;
+
+  if (moveDeleteLocal) {
+    if (!confirm(`Are you sure you want to delete local .mbox files for these ${selected.length} emails after uploading to DuckLake?`)) {
+      return;
+    }
+  }
+
+  const btn = document.getElementById('btn-submit-batch-archive');
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>Archiving...</span>';
+
+  try {
+    const res = await fetch("{{ url_for('lakehouse.api_archive') }}", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email_ids: selected,
+        upload_raw_mbox: uploadWarehouse,
+        move_and_delete_local: moveDeleteLocal,
+      })
+    });
+    const data = await res.json();
+    closeLakehouseBatchModal();
+
+    if (data.success) {
+      alert("DuckLake Archival Job Started!\n" + data.message + "\nTrack real-time progress in the Jobs drawer.");
+      clearEmailSelection();
+      if (typeof toggleJobDrawer === 'function') toggleJobDrawer();
+    } else {
+      alert("Archival failed: " + (data.error || "Unknown error"));
+    }
+  } catch (err) {
+    alert("Network error: " + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="fa-solid fa-cloud-arrow-up"></i> <span>Archive Now</span>';
+  }
+}
+</script>
 {% endblock %}

@@ -321,6 +321,12 @@ def locate_mbox_message(email_id: str, mbox_source: str, mbox_obj: mailbox.mbox 
             except Exception:
                 pass
 
+    # The local file may have been moved to the DuckLake Warehouse
+    if str(mbox_source).startswith("MailBoxData/") and not (BASE_DIR / mbox_source).exists():
+        from maildata.warehouse_import import read_warehouse_mailbox
+        data = read_warehouse_mailbox(mbox_source)
+        return email.message_from_bytes(data) if data else None
+
     # 2. Legacy monolithic mbox access using index suffix (e.g. source_0, source_1)
     parts = email_id.rsplit("_", 1)
     idx = int(parts[1]) if (len(parts) == 2 and parts[1].isdigit()) else 0
@@ -367,6 +373,8 @@ def extract_attachments(msg: email.message.Message) -> list[dict]:
     for idx, part in enumerate(msg.walk()):
         cdisp = str(part.get("Content-Disposition", "")).lower()
         ctype = part.get_content_type().lower()
+        if ctype.startswith("multipart/"):
+            continue  # a container: its parts are visited on their own
         raw_fname = part.get_filename()
         fname = decode_mime_header(raw_fname) if raw_fname else ""
 

@@ -84,6 +84,10 @@
             <i class="fa-solid fa-users-gear text-sm text-slate-400 group-hover:text-indigo-400 mb-0.5 transition"></i>
             <span>Accounts</span>
           </a>
+          <a href="{{ url_for('lakehouse.lakehouse_page') }}" class="flex flex-col items-center justify-center px-2 py-1 rounded-lg text-[11px] font-medium text-cyan-300 hover:text-white hover:bg-cyan-950/50 transition group" title="DuckLake Analytical Lakehouse & Warehouse">
+            <i class="fa-solid fa-water text-sm text-cyan-400 group-hover:text-cyan-300 mb-0.5 transition"></i>
+            <span>Lakehouse</span>
+          </a>
           <!-- AI Gemma 2 Rescan Navbar Button -->
           <button onclick="openAiRescanModal()" 
                   class="flex flex-col items-center justify-center px-2 py-1 rounded-lg text-[11px] font-medium text-purple-300 hover:text-purple-200 hover:bg-purple-950/50 transition group"
@@ -236,7 +240,7 @@
               </div>
             </label>
             <label class="flex items-center gap-2.5 p-2.5 rounded-lg bg-slate-950 border border-slate-800 hover:border-slate-700 cursor-pointer text-xs">
-              <input type="checkbox" id="agent-threads" checked class="rounded bg-slate-900 border-slate-700 text-indigo-500 focus:ring-0">
+              <input type="checkbox" id="agent-threads" class="rounded bg-slate-900 border-slate-700 text-indigo-500 focus:ring-0">
               <div class="flex-1">
                 <span class="text-indigo-300 font-semibold flex items-center gap-1.5">
                   <i class="fa-solid fa-comments"></i> Thread Insights & Summarizer

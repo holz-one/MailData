@@ -49,6 +49,25 @@ def main():
     oauth_parser = subparsers.add_parser("oauth", help="Authorize Microsoft account (Hotmail/Outlook) via OAuth 2.0 Device Flow")
     oauth_parser.add_argument("--account", help="Account ID to authorize (default: first Microsoft account found)")
 
+    # 7. Warehouse import subcommand
+    imp_parser = subparsers.add_parser(
+        "warehouse-import",
+        help="Import local mailboxes and their attachments into the DuckLake Warehouse",
+        description="Copies MailBoxData into the Warehouse as <email>/<year>/<month>/<day>/<file>.mbox, with the "
+                    "attachments in a folder named after each file. Safe to interrupt and run again.",
+    )
+    imp_parser.add_argument("--dry-run", action="store_true", help="Only report what would be imported")
+    imp_parser.add_argument("--account", help="Only this email address")
+    imp_parser.add_argument("--year", help="Only this year, for example 2024")
+    imp_parser.add_argument("--limit", type=int, help="Stop after this many mailbox files")
+    imp_parser.add_argument("--all-copies", action="store_true", help="Also import exact copies of messages")
+    imp_parser.add_argument("--force", action="store_true", help="Import again, replacing what is in the Warehouse")
+    imp_parser.add_argument(
+        "--delete-local", action="store_true",
+        help="Move instead of copy: delete each local mailbox once the server confirms its checksum. "
+             "The Warehouse then holds the only copy, so back it up",
+    )
+
     args = parser.parse_args()
 
     if args.command == "web" or args.command is None:
@@ -142,6 +161,26 @@ def main():
                 progress_callback=progress
             )
             print(f"\n{res.get('message')}")
+
+    elif args.command == "warehouse-import":
+        from maildata.warehouse_import import WarehouseImportError, import_mailboxes
+
+        def progress(proc, tot, msg):
+            print(f"\r[{proc:,}/{tot:,}] {msg[:65]:<65}", end="", flush=True)
+
+        try:
+            res = import_mailboxes(
+                account=args.account, year=args.year, limit=args.limit, all_copies=args.all_copies,
+                dry_run=args.dry_run, force=args.force, delete_local=args.delete_local, progress=progress,
+            )
+        except WarehouseImportError as exc:
+            print(f"\nImport stopped: {exc}\nRun the command again to continue.")
+            sys.exit(1)
+        print(f"\n{res['message']}")
+        for path, reason in list(res["errors"].items())[:20]:
+            print(f"  {path}: {reason}")
+        if res["errors"]:
+            sys.exit(1)
 
     elif args.command == "oauth":
         import time

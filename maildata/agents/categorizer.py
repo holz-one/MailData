@@ -63,7 +63,7 @@ class CategorizationAgent(BaseAgent):
         self,
         preferred_model: str = "gemma2:9b",
         fallback_model: str = "qwen2.5:7b",
-        timeout: int = 30,
+        timeout: int = 120,
     ):
         super().__init__(
             name="CategorizationAgent",
@@ -179,19 +179,22 @@ Return ONLY a valid JSON object:
                     SELECT id, sender, subject, SUBSTRING(COALESCE(clean_body, body), 1, 2500)
                     FROM emails
                     WHERE category IN ('work', 'finance', 'unclassified')
+                      AND mbox_source LIKE 'MailBoxData/%'
                     ORDER BY date DESC
                 """
             elif mode == "all":
                 query = """
                     SELECT id, sender, subject, SUBSTRING(COALESCE(clean_body, body), 1, 2500)
                     FROM emails
+                    WHERE mbox_source LIKE 'MailBoxData/%'
                     ORDER BY date DESC
                 """
             else:  # 'unclassified'
                 query = """
                     SELECT id, sender, subject, SUBSTRING(COALESCE(clean_body, body), 1, 2500)
                     FROM emails
-                    WHERE category = 'unclassified' OR category IS NULL OR category = ''
+                    WHERE (category = 'unclassified' OR category IS NULL OR category = '')
+                      AND mbox_source LIKE 'MailBoxData/%'
                     ORDER BY date DESC
                 """
 

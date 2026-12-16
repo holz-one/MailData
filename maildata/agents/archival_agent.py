@@ -87,7 +87,7 @@ class ArchivalAgent(BaseAgent):
         domains: Optional[List[str]] = None,
         delete_from_server: bool = True,
         dry_run: bool = False,
-        limit: int = 500,
+        limit: Optional[int] = None,
         progress_callback: Optional[Callable[[int, int, str], None]] = None,
     ) -> Dict[str, Any]:
         """
@@ -206,7 +206,8 @@ class ArchivalAgent(BaseAgent):
                                 matched_mids.add(mid)
 
                     # Sort numerically ascending so older emails are processed and archived first
-                    folder_mids = sorted(matched_mids, key=lambda m: int(m) if m.isdigit() else 0)[:limit]
+                    sorted_mids = sorted(matched_mids, key=lambda m: int(m) if m.isdigit() else 0)
+                    folder_mids = sorted_mids[:limit] if (limit is not None and limit > 0) else sorted_mids
                     total_scanned += len(folder_mids)
 
                     if dry_run:
