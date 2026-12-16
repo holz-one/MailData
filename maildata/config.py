@@ -15,6 +15,15 @@ if os.path.isabs(raw_duckdb_path):
     DB_FILE = raw_duckdb_path
 else:
     DB_FILE = str((BASE_DIR / raw_duckdb_path).resolve())
+
+# Which database MailData works in:
+#   duckdb   - the local file above, for one user
+#   ducklake - shared tables in DuckLakeHouse, for any number of users
+DATABASE_KINDS = ("duckdb", "ducklake")
+DATABASE = os.getenv("MAILDATA_DATABASE", "duckdb").strip().lower()
+if DATABASE not in DATABASE_KINDS:
+    raise ValueError(f"MAILDATA_DATABASE must be one of {', '.join(DATABASE_KINDS)}, not '{DATABASE}'")
+
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 
 # Embedding configuration
@@ -28,6 +37,27 @@ FLASK_HOST = os.getenv("FLASK_HOST", "127.0.0.1")
 FLASK_PORT = int(os.getenv("FLASK_PORT", 5000))
 FLASK_DEBUG = os.getenv("FLASK_DEBUG", "True").lower() in ("true", "1", "yes")
 SECRET_KEY = os.getenv("SECRET_KEY", "maildata-local-secret-key-change-in-prod")
+
+# DuckLake Analytical Lakehouse & Warehouse Configuration
+DUCKLAKE_BASE_URL = os.getenv("DUCKLAKE_BASE_URL", "https://ducklake.lab.holz.one").rstrip("/")
+DUCKLAKE_PROJECT = os.getenv("DUCKLAKE_PROJECT", "maildata")
+# Project for the live tables, apart from the archive tables in DUCKLAKE_PROJECT
+DUCKLAKE_DATABASE_PROJECT = os.getenv("DUCKLAKE_DATABASE_PROJECT", "maildata_db")
+# Created in DuckLakeHouse under Settings > Application API keys
+DUCKLAKE_API_KEY = os.getenv("DUCKLAKE_API_KEY", "").strip()
+
+
+def get_ducklake_client(timeout: int = 45):
+    """Returns a configured DuckLakeClient pointing to the DuckLake analytical service."""
+    try:
+        from ducklake_client import DuckLakeClient
+    except ImportError:
+        import sys
+        if str(BASE_DIR) not in sys.path:
+            sys.path.insert(0, str(BASE_DIR))
+        from ducklake_client import DuckLakeClient
+    return DuckLakeClient(base_url=DUCKLAKE_BASE_URL, project=DUCKLAKE_PROJECT, timeout=timeout, api_key=DUCKLAKE_API_KEY or None)
+
 
 # Predefined IMAP providers
 PROVIDER_PRESETS = {

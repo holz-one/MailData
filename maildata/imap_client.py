@@ -2,7 +2,7 @@ import email
 import imaplib
 import ssl
 from datetime import datetime
-from maildata.db import get_db, save_account_record
+from maildata.db import get_db, save_account_record, upsert
 from maildata.parser import parse_email_message, parse_date_iso
 from maildata.config import PROVIDER_PRESETS
 
@@ -201,6 +201,7 @@ class IMAPSyncClient:
 
             con = get_db(read_only=False)
             inserted_count = 0
+            stored_files = []
             from maildata.archiver import (
                 resolve_account_folder,
                 resolve_date_path,
@@ -208,6 +209,7 @@ class IMAPSyncClient:
                 MAILBOX_DATA_DIR,
             )
             from maildata.threading_engine import clean_email_body
+            from maildata.warehouse_import import share_new_mail
             import hashlib
 
             for mid in target_ids:
@@ -248,23 +250,35 @@ class IMAPSyncClient:
 
                 # Insert into DuckDB as archived single-mbox record
                 try:
-                    con.execute("""
-                        INSERT OR REPLACE INTO emails (
-                            id, mbox_source, date, sender, recipient, subject,
-                            body, clean_body, btc_wallets, category, ai_processed,
-                            is_archived, is_suspicious, scam_type, scam_confidence,
-                            scam_analysis, message_id, in_reply_to, thread_id, thread_depth
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, TRUE, FALSE, NULL, 0.0, '', ?, ?, ?, 0);
-                    """, [
-                        record_id, rel_mbox_path, date_iso, sender, recipient, subject,
-                        record["body"], clean_body, record["btc_wallets"], record["category"],
-                        record.get("message_id", ""), record.get("in_reply_to", ""), record_id
-                    ])
+                    upsert(con, "emails", [{
+                        "id": record_id,
+                        "mbox_source": rel_mbox_path,
+                        "date": date_iso,
+                        "sender": sender,
+                        "recipient": recipient,
+                        "subject": subject,
+                        "body": record["body"],
+                        "clean_body": clean_body,
+                        "btc_wallets": record["btc_wallets"],
+                        "category": record["category"],
+                        "ai_processed": True,
+                        "is_archived": True,
+                        "is_suspicious": False,
+                        "scam_type": None,
+                        "scam_confidence": 0.0,
+                        "scam_analysis": "",
+                        "message_id": record.get("message_id", ""),
+                        "in_reply_to": record.get("in_reply_to", ""),
+                        "thread_id": record_id,
+                        "thread_depth": 0,
+                    }])
+                    stored_files.append(rel_mbox_path)
                     inserted_count += 1
                 except Exception as insert_err:
                     print(f"Error inserting email {record_id}: {insert_err}")
 
             con.close()
+            share_new_mail(stored_files)
 
             # Update account metadata
             self.account["last_synced_at"] = datetime.now()

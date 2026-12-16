@@ -9,6 +9,45 @@ import argparse
 import sys
 
 
+def _database_command(parser, args):
+    from maildata import config
+    from maildata.lake_db import LakeError, copy_local_database, use_database
+    from maildata.warehouse_import import WarehouseImportError, import_mailboxes
+
+    def progress(proc, tot, msg):
+        print(f"\r[{proc:,}/{tot:,}] {msg[:65]:<65}", end="", flush=True)
+
+    moving = args.command == "move-to-ducklake"
+    if moving and config.DATABASE == "ducklake":
+        sys.exit("MailData already uses DuckLake. New mail goes to the Warehouse with: maildata warehouse-import")
+    try:
+        if moving:
+            res = import_mailboxes(progress=progress)
+            print(f"\n{res['message']}")
+            for path, reason in list(res["errors"].items())[:20]:
+                print(f"  {path}: {reason}")
+            if res["errors"]:
+                sys.exit("Not switched, because of the problems above. Run the command again to continue.")
+        if moving or args.action == "copy":
+            copy_local_database(replace=args.replace, progress=print)
+        if moving or args.action == "use":
+            kind = "ducklake" if moving else args.kind
+            if not kind:
+                parser.error("database use: choose duckdb or ducklake")
+            use_database(kind)
+            print(f"MailData now uses {kind}. Restart the web app if it is running.")
+            if kind == "duckdb":
+                print("The local file doesn't have changes made in DuckLake.")
+        elif args.action == "show":
+            from maildata.db import get_stats
+
+            where = f"{config.DUCKLAKE_BASE_URL}, project {config.DUCKLAKE_DATABASE_PROJECT}" if config.DATABASE == "ducklake" else config.DB_FILE
+            print(f"{config.DATABASE}: {where}")
+            print(f"{get_stats()['total_emails']:,} emails")
+    except (LakeError, WarehouseImportError) as exc:
+        sys.exit(f"\nStopped: {exc}")
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog="maildata",
@@ -48,6 +87,46 @@ def main():
     # 6. OAuth subcommand
     oauth_parser = subparsers.add_parser("oauth", help="Authorize Microsoft account (Hotmail/Outlook) via OAuth 2.0 Device Flow")
     oauth_parser.add_argument("--account", help="Account ID to authorize (default: first Microsoft account found)")
+
+    # 7. Warehouse import subcommand
+    imp_parser = subparsers.add_parser(
+        "warehouse-import",
+        help="Import local mailboxes and their attachments into the DuckLake Warehouse",
+        description="Copies MailBoxData into the Warehouse as MailBoxData/<email>/<year>/<month>/<day>/<file>.mbox, with the "
+                    "attachments in a folder named after each file. Safe to interrupt and run again.",
+    )
+    imp_parser.add_argument("--dry-run", action="store_true", help="Only report what would be imported")
+    imp_parser.add_argument("--account", help="Only this email address")
+    imp_parser.add_argument("--year", help="Only this year, for example 2024")
+    imp_parser.add_argument("--limit", type=int, help="Stop after this many mailbox files")
+    imp_parser.add_argument("--all-copies", action="store_true", help="Also import exact copies of messages")
+    imp_parser.add_argument("--force", action="store_true", help="Import again, replacing what is in the Warehouse")
+    imp_parser.add_argument(
+        "--delete-local", action="store_true",
+        help="Move instead of copy: delete each local mailbox once the server confirms its checksum. "
+             "The Warehouse then holds the only copy, so back it up",
+    )
+
+    # 8. Database subcommand
+    db_parser = subparsers.add_parser(
+        "database",
+        help="Show or change the database: local DuckDB (one user) or shared DuckLake (more users)",
+    )
+    db_parser.add_argument(
+        "action", nargs="?", choices=["show", "copy", "use"], default="show",
+        help="show (default); copy the local database to DuckLake and compare them; or use one of the two",
+    )
+    db_parser.add_argument("kind", nargs="?", choices=["duckdb", "ducklake"], help="For 'use'")
+    db_parser.add_argument("--replace", action="store_true", help="For 'copy': overwrite what the shared database holds")
+
+    # 9. Everything at once
+    move_parser = subparsers.add_parser(
+        "move-to-ducklake",
+        help="Import all mail into the Warehouse, copy the database to DuckLake, then switch to it",
+        description="Runs warehouse-import, database copy and database use ducklake. Switches only if every step "
+                    "succeeded. Nothing local is deleted. Stop the MailData web app first.",
+    )
+    move_parser.add_argument("--replace", action="store_true", help="Overwrite what the shared database holds")
 
     args = parser.parse_args()
 
@@ -142,6 +221,29 @@ def main():
                 progress_callback=progress
             )
             print(f"\n{res.get('message')}")
+
+    elif args.command == "warehouse-import":
+        from maildata.warehouse_import import WarehouseImportError, import_mailboxes
+
+        def progress(proc, tot, msg):
+            print(f"\r[{proc:,}/{tot:,}] {msg[:65]:<65}", end="", flush=True)
+
+        try:
+            res = import_mailboxes(
+                account=args.account, year=args.year, limit=args.limit, all_copies=args.all_copies,
+                dry_run=args.dry_run, force=args.force, delete_local=args.delete_local, progress=progress,
+            )
+        except WarehouseImportError as exc:
+            print(f"\nImport stopped: {exc}\nRun the command again to continue.")
+            sys.exit(1)
+        print(f"\n{res['message']}")
+        for path, reason in list(res["errors"].items())[:20]:
+            print(f"  {path}: {reason}")
+        if res["errors"]:
+            sys.exit(1)
+
+    elif args.command in ("database", "move-to-ducklake"):
+        _database_command(parser, args)
 
     elif args.command == "oauth":
         import time

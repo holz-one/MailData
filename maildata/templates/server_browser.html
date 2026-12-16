@@ -33,7 +33,7 @@
     <div class="flex flex-wrap items-center gap-3">
       {% if accounts|length > 1 %}
         <div class="relative">
-          <select onchange="window.location.href='{{ url_for('server_browser.browser_page') }}?account_id=' + this.value + '&order={{ order }}'" 
+          <select onchange="window.location.href='{{ url_for('server_browser.browser_page') }}?account_id=' + this.value + '&order={{ order }}&per_page={{ per_page }}'" 
                   class="bg-slate-900 border border-slate-800 text-slate-200 text-xs rounded-xl px-3 py-2 pr-8 focus:ring-1 focus:ring-sky-500 focus:outline-none">
             {% for acc in accounts %}
               <option value="{{ acc.id }}" {% if current_account and current_account.id == acc.id %}selected{% endif %}>
@@ -46,14 +46,14 @@
 
       <!-- Reverse Order (Oldest First) Button -->
       {% if order == 'asc' %}
-        <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=current_folder, order='desc', domain=domain_filter, search=search_query, months=age_months) }}" 
+        <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=current_folder, order='desc', domain=domain_filter, search=search_query, months=age_months, per_page=per_page) }}" 
            class="px-3 py-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-xs font-semibold rounded-xl border border-amber-500/40 shadow-sm transition flex items-center gap-1.5" 
            title="Currently showing Oldest emails first. Click to switch to Newest first.">
           <i class="fa-solid fa-arrow-up-wide-short text-amber-400"></i>
           <span>Oldest First (Active)</span>
         </a>
       {% else %}
-        <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=current_folder, order='asc', domain=domain_filter, search=search_query, months=age_months) }}" 
+        <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=current_folder, order='asc', domain=domain_filter, search=search_query, months=age_months, per_page=per_page) }}" 
            class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl border border-slate-700 shadow-sm transition flex items-center gap-1.5" 
            title="Click to reverse order so older emails are listed first to be archived first.">
           <i class="fa-solid fa-arrow-down-wide-short text-slate-400"></i>
@@ -99,7 +99,7 @@
     <div class="flex flex-wrap items-center gap-2">
       {% for f in folders %}
         {% set is_active = (f.folder == current_folder) %}
-        <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=f.folder, order=order) }}" 
+        <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=f.folder, order=order, per_page=per_page) }}" 
            class="px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-2 border 
                   {% if is_active %}bg-sky-600 text-white border-sky-500 shadow-sm
                   {% else %}bg-slate-800/80 text-slate-300 hover:text-white hover:bg-slate-800 border-slate-700/80{% endif %}">
@@ -118,34 +118,45 @@
 
   <!-- Filter & Search Toolbar -->
   <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 space-y-3 shadow-sm">
-    <form method="GET" action="{{ url_for('server_browser.browser_page') }}" class="grid grid-cols-1 md:grid-cols-4 gap-3">
+    <form method="GET" action="{{ url_for('server_browser.browser_page') }}" class="grid grid-cols-1 md:grid-cols-12 gap-3">
       <input type="hidden" name="account_id" value="{{ current_account.id if current_account else '' }}">
       <input type="hidden" name="folder" value="{{ current_folder }}">
       <input type="hidden" name="order" value="{{ order }}">
 
       <!-- Search Subject -->
-      <div class="relative md:col-span-2">
+      <div class="relative md:col-span-4">
         <i class="fa-solid fa-magnifying-glass absolute left-3 top-2.5 text-slate-500 text-xs"></i>
         <input type="text" name="search" value="{{ search_query or '' }}" placeholder="Search subject on server..." 
                class="w-full bg-slate-950 border border-slate-800 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500">
       </div>
 
       <!-- Domain / Sender Filter -->
-      <div>
+      <div class="md:col-span-3">
         <input type="text" name="domain" value="{{ domain_filter or '' }}" placeholder="Filter sender domain (e.g. linkedin.com)..." 
                class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500">
       </div>
 
       <!-- Age Filter -->
-      <div class="flex items-center gap-2">
-        <select name="months" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-300 focus:outline-none focus:border-sky-500">
+      <div class="md:col-span-2">
+        <select name="months" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-300 focus:outline-none focus:border-sky-500">
           <option value="" {% if not age_months %}selected{% endif %}>All Dates</option>
           <option value="1" {% if age_months == '1' %}selected{% endif %}>Older than 1 month</option>
           <option value="3" {% if age_months == '3' %}selected{% endif %}>Older than 3 months</option>
           <option value="6" {% if age_months == '6' %}selected{% endif %}>Older than 6 months</option>
           <option value="12" {% if age_months == '12' %}selected{% endif %}>Older than 12 months</option>
         </select>
-        <button type="submit" class="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-semibold transition shrink-0">
+      </div>
+
+      <!-- Per Page Selection & Filter Button -->
+      <div class="md:col-span-3 flex items-center gap-2">
+        <select name="per_page" onchange="this.form.submit()" title="Emails to display per page"
+                class="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-slate-300 focus:outline-none focus:border-sky-500 cursor-pointer">
+          <option value="25" {% if per_page == 25 or per_page == '25' %}selected{% endif %}>25 / page</option>
+          <option value="50" {% if per_page == 50 or per_page == '50' %}selected{% endif %}>50 / page</option>
+          <option value="100" {% if per_page == 100 or per_page == '100' %}selected{% endif %}>100 / page</option>
+          <option value="all" {% if per_page == 'all' %}selected{% endif %}>All (No limit)</option>
+        </select>
+        <button type="submit" class="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-semibold transition shrink-0">
           Filter
         </button>
       </div>
@@ -163,7 +174,7 @@
         ('github.com', 'GitHub', 'fa-brands fa-github text-slate-200')
       ] %}
       {% for dom, label, icon in presets %}
-        <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=current_folder, domain=dom, order=order) }}" 
+        <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=current_folder, domain=dom, order=order, per_page=per_page) }}" 
            class="px-2.5 py-1 rounded-md border text-[11px] flex items-center gap-1.5 transition 
                   {% if domain_filter == dom %}bg-sky-500/20 text-sky-300 border-sky-500/40{% else %}bg-slate-950 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700{% endif %}">
           <i class="{{ icon }} text-[10px]"></i>
@@ -171,7 +182,7 @@
         </a>
       {% endfor %}
       {% if domain_filter or search_query or age_months %}
-        <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=current_folder, order=order) }}" 
+        <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=current_folder, order=order, per_page=per_page) }}" 
            class="text-[11px] text-rose-400 hover:underline ml-2">
           Clear Filters
         </a>
@@ -179,9 +190,44 @@
     </div>
   </div>
 
+  <!-- Live Archival Job Progress Bar Card -->
+  <div id="job-progress-card" class="hidden bg-slate-900/95 border border-sky-500/50 rounded-xl p-4 shadow-xl space-y-3">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <div id="job-progress-spinner" class="w-8 h-8 rounded-lg bg-sky-500/15 text-sky-400 flex items-center justify-center shrink-0">
+          <i class="fa-solid fa-cloud-arrow-down fa-bounce text-sm"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h4 id="job-progress-title" class="text-xs font-bold text-white">Archiving &amp; Purging from Server</h4>
+            <span id="job-progress-badge" class="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-sky-500/20 text-sky-300 border border-sky-500/30">
+              Queued
+            </span>
+          </div>
+          <p id="job-progress-step" class="text-[11px] text-slate-300 font-mono truncate mt-0.5">Initializing background archival job...</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-4 shrink-0">
+        <div class="text-right font-mono">
+          <div id="job-progress-percent" class="text-base font-bold text-sky-400">0%</div>
+          <div id="job-progress-counts" class="text-[10px] text-slate-500">0 / 0 processed</div>
+        </div>
+        <button id="job-dismiss-btn" onclick="dismissJobProgress()" class="hidden px-2.5 py-1 text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg transition">
+          Dismiss
+        </button>
+      </div>
+    </div>
+
+    <!-- Progress Track & Animated Fill -->
+    <div class="w-full bg-slate-950 rounded-full h-2.5 overflow-hidden border border-slate-800">
+      <div id="job-progress-bar-fill" class="bg-gradient-to-r from-sky-500 via-indigo-500 to-emerald-500 h-2.5 rounded-full transition-all duration-300 ease-out" style="width: 0%"></div>
+    </div>
+  </div>
+
   <!-- Bulk Action Bar (Fixed/Sticky when items are checked) -->
   <div id="bulk-action-bar" class="bg-indigo-950/80 border border-indigo-500/40 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
-    <div class="flex items-center gap-3">
+    <div class="flex items-center gap-3 flex-wrap">
       <span class="text-xs font-semibold text-indigo-200 flex items-center gap-2">
         <i class="fa-solid fa-list-check text-indigo-400"></i>
         <span>Selected: <strong id="selected-count" class="text-white">0</strong> emails</span>
@@ -199,14 +245,29 @@
       {% endif %}
     </div>
 
-    <div class="flex items-center gap-2">
+    <div class="flex items-center gap-2.5 flex-wrap">
+      <!-- Per Page Dropdown for Faster Selection -->
+      <div class="flex items-center gap-1.5 bg-slate-900/90 border border-indigo-500/30 rounded-lg px-2.5 py-1 shadow-sm">
+        <label for="bulk-per-page-select" class="text-xs text-indigo-200 font-medium whitespace-nowrap flex items-center gap-1">
+          <i class="fa-regular fa-eye text-indigo-400 text-[11px]"></i>
+          <span>Show:</span>
+        </label>
+        <select id="bulk-per-page-select" onchange="changePerPage(this.value)" title="Choose how many emails to view and select"
+                class="bg-slate-950 border border-slate-700 text-slate-200 text-xs rounded px-2 py-0.5 focus:ring-1 focus:ring-sky-500 focus:outline-none cursor-pointer">
+          <option value="25" {% if per_page == 25 or per_page == '25' %}selected{% endif %}>25 emails</option>
+          <option value="50" {% if per_page == 50 or per_page == '50' %}selected{% endif %}>50 emails</option>
+          <option value="100" {% if per_page == 100 or per_page == '100' %}selected{% endif %}>100 emails</option>
+          <option value="all" {% if per_page == 'all' %}selected{% endif %}>All emails</option>
+        </select>
+      </div>
+
       <button onclick="deselectAll()" class="px-2.5 py-1 text-xs text-slate-400 hover:text-white rounded transition">
         Deselect
       </button>
       <button onclick="archiveSelected()" id="btn-archive-selected" 
               class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg shadow transition flex items-center gap-2">
         <i class="fa-solid fa-box-archive"></i>
-        <span>Archive Selected</span>
+        <span>Archive &amp; Purge Selected</span>
       </button>
     </div>
   </div>
@@ -222,7 +283,7 @@
                      class="rounded border-slate-700 bg-slate-900 text-indigo-600 focus:ring-0 cursor-pointer">
             </th>
             <th scope="col" class="w-32 px-4 py-3">
-              <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=current_folder, order='desc' if order == 'asc' else 'asc', domain=domain_filter, search=search_query, months=age_months) }}" 
+              <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=current_folder, order='desc' if order == 'asc' else 'asc', domain=domain_filter, search=search_query, months=age_months, per_page=per_page) }}" 
                  class="inline-flex items-center gap-1.5 text-slate-400 hover:text-white transition group"
                  title="Click to toggle Date Order (Currently {{ 'Oldest First' if order == 'asc' else 'Newest First' }})">
                 <span>Date</span>
@@ -285,9 +346,10 @@
                 <td class="w-28 px-4 py-3.5 text-right whitespace-nowrap">
                   <div id="action-btn-{{ e.uid }}">
                     <button onclick="archiveSingle('{{ e.uid }}')" 
-                            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-800 hover:bg-emerald-600 text-slate-300 hover:text-white border border-slate-700 transition text-xs shadow-sm">
+                            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-800 hover:bg-emerald-600 text-slate-300 hover:text-white border border-slate-700 transition text-xs shadow-sm"
+                            title="Archive into single-mbox and purge from server right away">
                       <i class="fa-solid fa-box-archive text-[10px]"></i>
-                      <span>Archive</span>
+                      <span>Archive &amp; Purge</span>
                     </button>
                   </div>
                 </td>
@@ -305,24 +367,40 @@
       </table>
     </div>
 
-    <!-- Pagination -->
-    {% if total_pages > 1 %}
-      <div class="px-6 py-4 bg-slate-950/60 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
-        <div>
-          Showing page <span class="font-semibold text-white">{{ page }}</span> of <span class="font-semibold text-white">{{ total_pages }}</span>
+    <!-- Pagination & View Controls -->
+    {% if total_messages > 0 %}
+      <div class="px-6 py-4 bg-slate-950/60 border-t border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-400">
+        <div class="flex items-center gap-3 flex-wrap">
+          {% if per_page == 'all' %}
+            <span>Showing all <strong class="text-white">{{ emails|length }}</strong> of <strong class="text-white">{{ "{:,}".format(total_messages) }}</strong> emails (All)</span>
+          {% else %}
+            <span>Showing page <strong class="text-white">{{ page }}</strong> of <strong class="text-white">{{ total_pages }}</strong> ({{ "{:,}".format(total_messages) }} total matching)</span>
+          {% endif %}
+          <div class="flex items-center gap-1.5 ml-2">
+            <label for="footer-per-page-select" class="text-slate-500">Per page:</label>
+            <select id="footer-per-page-select" onchange="changePerPage(this.value)" 
+                    class="bg-slate-900 border border-slate-800 text-slate-300 text-xs rounded-lg px-2 py-1 focus:ring-1 focus:ring-sky-500 focus:outline-none cursor-pointer">
+              <option value="25" {% if per_page == 25 or per_page == '25' %}selected{% endif %}>25</option>
+              <option value="50" {% if per_page == 50 or per_page == '50' %}selected{% endif %}>50</option>
+              <option value="100" {% if per_page == 100 or per_page == '100' %}selected{% endif %}>100</option>
+              <option value="all" {% if per_page == 'all' %}selected{% endif %}>All</option>
+            </select>
+          </div>
         </div>
         <div class="flex items-center gap-2">
-          {% if page > 1 %}
-            <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=current_folder, page=page-1, per_page=per_page, domain=domain_filter, search=search_query, months=age_months, order=order) }}" 
-               class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition">
-              <i class="fa-solid fa-chevron-left mr-1"></i> Previous
-            </a>
-          {% endif %}
-          {% if page < total_pages %}
-            <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=current_folder, page=page+1, per_page=per_page, domain=domain_filter, search=search_query, months=age_months, order=order) }}" 
-               class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition">
-              Next <i class="fa-solid fa-chevron-right ml-1"></i>
-            </a>
+          {% if total_pages > 1 and per_page != 'all' %}
+            {% if page > 1 %}
+              <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=current_folder, page=page-1, per_page=per_page, domain=domain_filter, search=search_query, months=age_months, order=order) }}" 
+                 class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition flex items-center gap-1">
+                <i class="fa-solid fa-chevron-left mr-1"></i> Previous
+              </a>
+            {% endif %}
+            {% if page < total_pages %}
+              <a href="{{ url_for('server_browser.browser_page', account_id=current_account.id if current_account else '', folder=current_folder, page=page+1, per_page=per_page, domain=domain_filter, search=search_query, months=age_months, order=order) }}" 
+                 class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition flex items-center gap-1">
+                Next <i class="fa-solid fa-chevron-right ml-1"></i>
+              </a>
+            {% endif %}
           {% endif %}
         </div>
       </div>
@@ -410,6 +488,13 @@
 const currentAccountId = "{{ current_account.id if current_account else '' }}";
 const currentFolder = "{{ current_folder }}";
 
+function changePerPage(val) {
+  const url = new URL(window.location.href);
+  url.searchParams.set('per_page', val);
+  url.searchParams.set('page', '1');
+  window.location.href = url.toString();
+}
+
 function updateSelectedCount() {
   const checkboxes = document.querySelectorAll('.email-checkbox:checked');
   const count = checkboxes.length;
@@ -444,102 +529,232 @@ function refreshServerList() {
   window.location.reload();
 }
 
-async function archiveSingle(uid) {
-  const btnContainer = document.getElementById(`action-btn-${uid}`);
-  const statusBadge = document.getElementById(`status-badge-${uid}`);
+let activeJobPoller = null;
 
-  btnContainer.innerHTML = '<span class="text-xs text-sky-400"><i class="fa-solid fa-spinner fa-spin mr-1"></i>Archiving & Purging...</span>';
-
-  try {
-    const res = await fetch('/api/server/archive', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
-        account_id: currentAccountId,
-        folder: currentFolder,
-        uids: [uid],
-        delete_from_server: true
-      })
-    });
-    const data = await res.json();
-    if (data.success) {
-      statusBadge.innerHTML = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"><i class="fa-solid fa-check text-[9px] mr-1 text-emerald-400"></i>Archived & Purged</span>';
-      btnContainer.innerHTML = '<span class="text-xs text-emerald-400 font-medium"><i class="fa-solid fa-check mr-1"></i>Purged</span>';
-      const row = document.getElementById(`row-${uid}`);
-      if (row) {
-        row.classList.add('opacity-30', 'bg-emerald-950/20');
-      }
-      showToast('success', 'Email archived and purged from server right away. Refreshing list...');
-      setTimeout(() => {
-        window.location.reload();
-      }, 700);
-    } else {
-      btnContainer.innerHTML = `<button onclick="archiveSingle('${uid}')" class="text-xs text-rose-400 hover:underline">Retry</button>`;
-      showToast('error', data.message || 'Error archiving email');
-    }
-  } catch (err) {
-    btnContainer.innerHTML = `<button onclick="archiveSingle('${uid}')" class="text-xs text-rose-400 hover:underline">Retry</button>`;
-    showToast('error', `Error: ${err.message}`);
-  }
+function archiveSingle(uid) {
+  startArchivalJob([uid]);
 }
 
-async function archiveSelected() {
+function archiveSelected() {
   const checked = Array.from(document.querySelectorAll('.email-checkbox:checked')).map(cb => cb.value);
-  if (checked.length === 0) {
+  startArchivalJob(checked);
+}
+
+async function startArchivalJob(uids) {
+  if (!uids || uids.length === 0) {
     alert('Please select at least one email to archive.');
     return;
   }
 
-  const confirmMsg = `Archive and purge ${checked.length} email(s) from server immediately?`;
+  const confirmMsg = uids.length === 1 
+    ? "Archive and purge this email from server immediately via background job?"
+    : `Archive and purge ${uids.length} email(s) from server immediately via background job?`;
   if (!confirm(confirmMsg)) return;
 
   const btn = document.getElementById('btn-archive-selected');
-  const originalHtml = btn.innerHTML;
-  btn.disabled = true;
-  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i> Archiving & Purging...';
+  const originalBtnHtml = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i> Archiving in Job...';
+  }
+
+  // Also indicate status on target rows
+  uids.forEach(uid => {
+    const btnContainer = document.getElementById(`action-btn-${uid}`);
+    if (btnContainer) {
+      btnContainer.innerHTML = '<span class="text-xs text-sky-400 font-mono"><i class="fa-solid fa-spinner fa-spin mr-1"></i>In job...</span>';
+    }
+  });
+
+  // Display and initialize progress card
+  const progressCard = document.getElementById('job-progress-card');
+  const barFill = document.getElementById('job-progress-bar-fill');
+  const percentText = document.getElementById('job-progress-percent');
+  const countsText = document.getElementById('job-progress-counts');
+  const stepText = document.getElementById('job-progress-step');
+  const badge = document.getElementById('job-progress-badge');
+  const spinner = document.getElementById('job-progress-spinner');
+  const dismissBtn = document.getElementById('job-dismiss-btn');
+
+  if (progressCard) {
+    progressCard.classList.remove('hidden');
+    progressCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  if (barFill) {
+    barFill.style.width = '0%';
+    barFill.className = 'bg-gradient-to-r from-sky-500 via-indigo-500 to-emerald-500 h-2.5 rounded-full transition-all duration-300 ease-out';
+  }
+  if (percentText) percentText.textContent = '0%';
+  if (countsText) countsText.textContent = `0 / ${uids.length} processed`;
+  if (stepText) stepText.textContent = `Submitting background archival job for ${uids.length} email(s)...`;
+  if (badge) {
+    badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-sky-500/20 text-sky-300 border border-sky-500/30';
+    badge.innerHTML = '<i class="fa-solid fa-clock mr-1"></i>Queued';
+  }
+  if (spinner) spinner.innerHTML = '<i class="fa-solid fa-cloud-arrow-down fa-bounce text-sm text-sky-400"></i>';
+  if (dismissBtn) dismissBtn.classList.add('hidden');
 
   try {
     const res = await fetch('/api/server/archive', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json'},
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         account_id: currentAccountId,
         folder: currentFolder,
-        uids: checked,
+        uids: uids,
         delete_from_server: true
       })
     });
     const data = await res.json();
-    if (data.success) {
-      (data.archived_uids || []).forEach(uid => {
-        const badge = document.getElementById(`status-badge-${uid}`);
-        if (badge) {
-          badge.innerHTML = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"><i class="fa-solid fa-check text-[9px] mr-1 text-emerald-400"></i>Archived & Purged</span>';
-        }
-        const actionBtn = document.getElementById(`action-btn-${uid}`);
-        if (actionBtn) {
-          actionBtn.innerHTML = '<span class="text-xs text-emerald-400 font-medium"><i class="fa-solid fa-check mr-1"></i>Purged</span>';
-        }
-        const row = document.getElementById(`row-${uid}`);
-        if (row) {
-          row.classList.add('opacity-30', 'bg-emerald-950/20');
-        }
-      });
-      deselectAll();
-      showToast('success', (data.message || `Archived and purged ${data.archived_count} email(s) from server right away!`) + ' Refreshing list...');
-      setTimeout(() => {
-        window.location.reload();
-      }, 800);
+    if (data.success && data.job_id) {
+      if (typeof fetchJobsAndUpdateUI === 'function') fetchJobsAndUpdateUI();
+      pollArchivalJob(data.job_id, uids, originalBtnHtml);
     } else {
-      showToast('error', data.message || 'Error executing bulk archival');
+      if (stepText) stepText.textContent = data.message || 'Failed to enqueue archival job.';
+      if (badge) {
+        badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30';
+        badge.innerHTML = '<i class="fa-solid fa-xmark mr-1"></i>Error';
+      }
+      if (spinner) spinner.innerHTML = '<i class="fa-solid fa-circle-xmark text-rose-400 text-sm"></i>';
+      if (dismissBtn) dismissBtn.classList.remove('hidden');
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = originalBtnHtml;
+      }
+      showToast('error', data.message || 'Error queueing archival job');
     }
   } catch (err) {
-    showToast('error', `Error: ${err.message}`);
-  } finally {
-    btn.disabled = false;
-    btn.innerHTML = originalHtml;
+    if (stepText) stepText.textContent = `Error: ${err.message}`;
+    if (badge) {
+      badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30';
+      badge.innerHTML = '<i class="fa-solid fa-xmark mr-1"></i>Error';
+    }
+    if (spinner) spinner.innerHTML = '<i class="fa-solid fa-circle-xmark text-rose-400 text-sm"></i>';
+    if (dismissBtn) dismissBtn.classList.remove('hidden');
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = originalBtnHtml;
+    }
+    showToast('error', `Connection error: ${err.message}`);
   }
 }
+
+function pollArchivalJob(jobId, targetUids, originalBtnHtml) {
+  clearTimeout(activeJobPoller);
+
+  const barFill = document.getElementById('job-progress-bar-fill');
+  const percentText = document.getElementById('job-progress-percent');
+  const countsText = document.getElementById('job-progress-counts');
+  const stepText = document.getElementById('job-progress-step');
+  const badge = document.getElementById('job-progress-badge');
+  const spinner = document.getElementById('job-progress-spinner');
+  const dismissBtn = document.getElementById('job-dismiss-btn');
+  const btn = document.getElementById('btn-archive-selected');
+
+  async function check() {
+    try {
+      const res = await fetch(`/api/jobs/${jobId}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data.success || !data.job) return;
+      const job = data.job;
+
+      // Update progress bar & counters
+      const pct = Math.max(0, Math.min(100, job.progress || 0));
+      if (barFill) barFill.style.width = `${pct}%`;
+      if (percentText) percentText.textContent = `${pct}%`;
+      const tot = job.total || (targetUids ? targetUids.length : 0);
+      if (countsText) countsText.textContent = `${job.processed || 0} / ${tot} processed`;
+      if (stepText) stepText.textContent = job.current_step || 'Archiving and purging emails...';
+
+      if (job.status === 'running') {
+        if (badge) {
+          badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-sky-500/20 text-sky-300 border border-sky-500/30';
+          badge.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>Running';
+        }
+        if (spinner) spinner.innerHTML = '<i class="fa-solid fa-arrow-rotate-right fa-spin text-sm text-sky-400"></i>';
+      }
+
+      if (typeof fetchJobsAndUpdateUI === 'function') fetchJobsAndUpdateUI();
+
+      if (job.status === 'completed') {
+        if (barFill) {
+          barFill.style.width = '100%';
+          barFill.className = 'bg-emerald-500 h-2.5 rounded-full transition-all duration-300';
+        }
+        if (percentText) percentText.textContent = '100%';
+        if (badge) {
+          badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+          badge.innerHTML = '<i class="fa-solid fa-check mr-1"></i>Completed';
+        }
+        if (spinner) spinner.innerHTML = '<i class="fa-solid fa-circle-check text-emerald-400 text-base"></i>';
+
+        const completedUids = (job.result && job.result.archived_uids) || targetUids || [];
+        completedUids.forEach(uid => {
+          const b = document.getElementById(`status-badge-${uid}`);
+          if (b) b.innerHTML = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"><i class="fa-solid fa-check text-[9px] mr-1 text-emerald-400"></i>Archived & Purged</span>';
+          const act = document.getElementById(`action-btn-${uid}`);
+          if (act) act.innerHTML = '<span class="text-xs text-emerald-400 font-medium"><i class="fa-solid fa-check mr-1"></i>Purged</span>';
+          const row = document.getElementById(`row-${uid}`);
+          if (row) row.classList.add('opacity-30', 'bg-emerald-950/20');
+        });
+
+        deselectAll();
+        showToast('success', (job.result && job.result.message) || 'Archived and purged emails from server! Refreshing list...');
+
+        setTimeout(() => {
+          window.location.reload();
+        }, 1200);
+        return;
+      } else if (job.status === 'failed') {
+        if (barFill) barFill.className = 'bg-rose-500 h-2.5 rounded-full transition-all duration-300';
+        if (badge) {
+          badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30';
+          badge.innerHTML = '<i class="fa-solid fa-xmark mr-1"></i>Failed';
+        }
+        if (spinner) spinner.innerHTML = '<i class="fa-solid fa-circle-xmark text-rose-400 text-base"></i>';
+        if (stepText) stepText.textContent = job.error || job.current_step || 'Archival job failed.';
+        if (dismissBtn) dismissBtn.classList.remove('hidden');
+
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = originalBtnHtml || '<i class="fa-solid fa-box-archive"></i> <span>Archive &amp; Purge Selected</span>';
+        }
+        showToast('error', job.error || 'Archival job failed.');
+        return;
+      }
+
+      activeJobPoller = setTimeout(check, 500);
+    } catch (err) {
+      activeJobPoller = setTimeout(check, 1500);
+    }
+  }
+
+  check();
+}
+
+function dismissJobProgress() {
+  const card = document.getElementById('job-progress-card');
+  if (card) card.classList.add('hidden');
+}
+
+// Auto-check if a server_archive job is currently active when loading the page
+async function checkActiveServerArchivalJob() {
+  try {
+    const res = await fetch('/api/jobs');
+    if (!res.ok) return;
+    const data = await res.json();
+    const runningJob = (data.jobs || []).find(j => j.type === 'server_archive' && (j.status === 'running' || j.status === 'queued'));
+    if (runningJob) {
+      const progressCard = document.getElementById('job-progress-card');
+      if (progressCard) progressCard.classList.remove('hidden');
+      pollArchivalJob(runningJob.id, [], '');
+    }
+  } catch (e) {
+    // Non-fatal
+  }
+}
+document.addEventListener('DOMContentLoaded', checkActiveServerArchivalJob);
 
 function openArchivalAgentModal() {
   document.getElementById('archival-agent-modal').classList.remove('hidden');

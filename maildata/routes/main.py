@@ -623,7 +623,7 @@ def api_agents_run():
     elif isinstance(agents_param, list):
         agents = agents_param
     else:
-        agents = ["threats", "categorizer", "threads"]
+        agents = ["threats", "categorizer"]
 
     try:
         limit = int(data.get("limit", 50))

@@ -5,10 +5,11 @@
 # ==============================================================================
 
 import logging
+import re
 import uuid
 from typing import Optional, Dict, Any, List, Callable
 from maildata.agents.base import BaseAgent
-from maildata.db import get_db, record_threat_finding, is_sender_whitelisted
+from maildata.db import get_db, record_threat_finding, is_sender_whitelisted, update_rows
 from maildata.parser import locate_mbox_message
 from maildata.scam_detector import heuristic_scam_score, extract_ocr_from_email_attachments, get_cached_whitelist
 from maildata.security import inspect_email_links, sanitize_image_data
@@ -46,7 +47,7 @@ class ThreatHuntingAgent(BaseAgent):
         self,
         preferred_model: str = "gemma2:9b",
         fallback_model: str = "qwen2.5:7b",
-        timeout: int = 35,
+        timeout: int = 120,
     ):
         super().__init__(
             name="ThreatHuntingAgent",
@@ -139,7 +140,27 @@ class ThreatHuntingAgent(BaseAgent):
                 "summary": h_score.get("reason", "Flagged by security heuristics."),
             }
 
-        # 6. Local LLM Deep Threat Assessment if indicators were found or message requires verification
+        # 6. Pre-screen: If no indicators and no suspicious security signals, email is clean
+        has_triggers = bool(
+            indicators
+            or re.search(
+                r"(?:invoice|receipt|renew|payment|wallet|bitcoin|btc|password|login|suspend|verify|urgency|account|wire|transfer|gift card|helpdesk|support)",
+                f"{subject} {full_body[:500]}",
+                re.IGNORECASE,
+            )
+        )
+
+        if not has_triggers:
+            return {
+                "is_suspicious": False,
+                "threat_type": None,
+                "confidence": 0.0,
+                "risk_level": "LOW",
+                "indicators": [],
+                "summary": "Verified clean (no threat indicators or suspicious patterns).",
+            }
+
+        # 7. Local LLM Deep Threat Assessment for emails with signals, warnings, or requiring verification
         prompt = f"""You are an advanced email threat hunting system. Inspect this email for all forms of security threats:
 
 From: {sender}
@@ -160,6 +181,9 @@ Threat Classes:
 - "crypto_investment": high-yield trading, recovery scams.
 - "deceptive_link": spoofed domains or suspicious URL redirects.
 - "malicious_attachment": dangerous file attachments or hidden polyglots.
+
+Instructions:
+Normal legitimate emails, standard receipts, order confirmations, newsletters, social alerts, and expected service notifications are NOT threats. Only flag genuine security attacks, extortion, fraudulent invoices, or deceptive phishing lures.
 
 Task:
 Determine whether this email poses a security threat.
@@ -228,12 +252,14 @@ Return ONLY a valid JSON object:
                     SELECT id, sender, subject, SUBSTRING(COALESCE(clean_body, body), 1, 2500), mbox_source, date
                     FROM emails
                     WHERE is_suspicious = TRUE
+                      AND mbox_source LIKE 'MailBoxData/%'
                     ORDER BY date DESC
                 """
             elif mode == "all":
                 query = """
                     SELECT id, sender, subject, SUBSTRING(COALESCE(clean_body, body), 1, 2500), mbox_source, date
                     FROM emails
+                    WHERE mbox_source LIKE 'MailBoxData/%'
                     ORDER BY date DESC
                 """
             else:  # 'unscanned'
@@ -241,6 +267,7 @@ Return ONLY a valid JSON object:
                     SELECT id, sender, subject, SUBSTRING(COALESCE(clean_body, body), 1, 2500), mbox_source, date
                     FROM emails
                     WHERE is_suspicious = FALSE AND ai_processed = FALSE
+                      AND mbox_source LIKE 'MailBoxData/%'
                     ORDER BY date DESC
                 """
 
@@ -305,15 +332,8 @@ Return ONLY a valid JSON object:
                     )
 
             # Update emails table with threat flags
-            con.executemany("""
-                UPDATE emails
-                SET is_suspicious = ?,
-                    scam_type = ?,
-                    scam_confidence = ?,
-                    scam_analysis = ?,
-                    ai_processed = TRUE
-                WHERE id = ?;
-            """, email_updates)
+            columns = ("is_suspicious", "scam_type", "scam_confidence", "scam_analysis", "id")
+            update_rows(con, "emails", [{**dict(zip(columns, u)), "ai_processed": True} for u in email_updates])
 
             return {
                 "processed": total,

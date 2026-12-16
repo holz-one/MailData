@@ -85,6 +85,11 @@ maildata-postgres = "mbox2postgres:main"
 
 [tool.setuptools]
 include-package-data = true
+py-modules = ["ducklake_client"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
 
 [tool.setuptools.packages.find]
 where = ["."]

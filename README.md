@@ -18,11 +18,13 @@ MailData is a high-performance local email intelligence, conversational threadin
 - [Key Architecture & Capabilities](#key-architecture--capabilities)
 - [Zero-Trust Security & Privacy Armor](#zero-trust-security--privacy-armor)
 - [Local AI Multi-Agent Intelligence System](#local-ai-multi-agent-intelligence-system)
+- [DuckLake Analytical Lakehouse & Warehouse](#ducklake-analytical-lakehouse--warehouse)
 - [Database Structure (`databases/`)](#database-structure-databases)
 - [Quick Start & Installation](#quick-start--installation)
 - [Web Interface & Navigation](#web-interface--navigation)
   - [Dual-Row Mailboxes Overview (`/mailboxes`)](#dual-row-mailboxes-overview-mailboxes)
   - [Live Server Email Browser (`/server-browser`)](#live-server-email-browser-server-browser)
+  - [DuckLake Lakehouse Dashboard (`/lakehouse`)](#ducklake-lakehouse-dashboard-lakehouse)
   - [Web Navigation Sitemap](#web-navigation-sitemap)
 - [CLI Reference Guide](#cli-reference-guide)
   - [Offline AI Agent Pipeline (`run_ai_agents.py`)](#1-offline-ai-agent-pipeline-scriptsrun_ai_agentspy)
@@ -79,6 +81,13 @@ MailData is a high-performance local email intelligence, conversational threadin
 * Checkbox-based selective and bulk archival into single-mbox files and DuckDB indexing.
 * Immediate server expunge (`STORE \Deleted` + `EXPUNGE`) upon successful archival commit to free up cloud storage immediately.
 * **Reverse Order Sorting:** 1-click toggle to list oldest emails first, prioritizing older messages for review and archival.
+
+### 8. DuckLake Analytical Lakehouse & Warehouse Storage
+* **Remote Lakehouse Architecture:** Integrates directly with remote DuckLake nodes (Orange Pi RV2, `https://ducklake.lab.holz.one`, project `maildata`).
+* **Columnar Parquet Engine:** Streams archived structured email metadata into category-partitioned DuckLake Parquet tables (`marketing_sales`, `work`, `finance`, etc.) with automated small-batch inlining and Parquet buffer flushing.
+* **Warehouse Raw Storage:** Stores exact, byte-for-byte `.mbox` archives in the DuckLake Warehouse as `[email]/YYYY/MM/DD/msg_*.mbox`, with each message's attachments extracted into a folder named after the file.
+* **Selective Move & Local Reclaim:** Select emails by age threshold (older than 3m, 6m, 1y, 2y), category, or individual checkboxes in the UI to upload to DuckLake and safely delete local `.mbox` files to free disk space.
+* **Interactive SQL Query Console:** Vectorized DuckDB SQL console executing live queries on the remote lakehouse with CSV export.
 
 ---
 
@@ -145,6 +154,8 @@ MailData features three autonomous local AI agents operating against your local 
 * Extracts **Key Takeaways** (outcomes, decisions, status updates) and **Action Items** (pending tasks, responsible parties).
 * Classifies conversation tone (`collaborative`, `formal`, `contentious`, `informational`, `urgent`).
 * Stores results in the `thread_summaries` DuckDB table, displayed directly on conversation timelines and the **Thread Insights Dashboard** (`/intelligence/threads`).
+* **Excluded by Default:** Excluded from the default `--all` pipeline to prevent unnecessary LLM workload; triggered on-demand via `--threads` or the web modal.
+* **Marketing & Advertising Excluded:** Automatically filters out promotional emails, newsletters, marketing campaigns, and subscription notifications (`marketing_sales`, `newsletters`, `subscriptions`, `spam`), ensuring LLM compute is dedicated exclusively to meaningful interpersonal correspondence.
 
 ### Agent 2: Granular Categorization & Grouping (`CategorizationAgent`)
 * Automatically classifies emails and groupings with strict rules:
@@ -176,6 +187,81 @@ MailData features three autonomous local AI agents operating against your local 
 * **Immediate Server Purge:** Safely flags (`\Deleted`) and expunges (`EXPUNGE`) archived emails from server mailboxes immediately after successful local commit to reclaim cloud storage space.
 * **DuckDB Archival Audit Trail:** Persists complete run statistics and criteria to the `archival_runs` table.
 * **Multi-Surface Control:** Run interactively via the web **Server Email Browser** (`/server-browser`) with background `JobQueue` SSE progress, or headless via CLI (`scripts/run_ai_agents.py --archive`).
+
+---
+
+## DuckLake Analytical Lakehouse & Warehouse
+
+MailData features native zero-dependency integration with the remote **Orange Pi RV2 DuckLake Analytical Lakehouse and Warehouse** service (`https://ducklake.lab.holz.one`), scoped to project partition `maildata`.
+
+### Lakehouse Architecture & Capabilities
+* **Category-Partitioned Parquet Tables (`<category>.parquet`):** Structured email metadata (IDs, senders, recipients, dates, categorized classifications, clean bodies, security flags) is vectorized into high-speed columnar Parquet files organized by email category (e.g., `marketing_sales.parquet`, `work.parquet`, `finance.parquet`). This enables partition-level querying and isolated lifecycle management.
+* **Warehouse Raw File Storage:** Backups of raw single-message and folder `.mbox` files are stored byte-for-byte in the project's Warehouse folder as `[email]/[year]/[month]/[day]/msg_*.mbox`. Attachments are extracted next to them, in `msg_*/`.
+* **Local Disk Reclaim ("Move" Mode):** Users can optionally select "Move & Delete Local Files" during archival. Successfully committed items are persisted on DuckLake, and the local `.mbox` files are safely removed from disk to reclaim local drive capacity.
+* **Vectorized DuckDB SQL Analytics:** The **DuckDB SQL Console** tab in the web UI allows direct analytical queries against DuckLake compute engine with execution timing in milliseconds and one-click CSV export:
+  ```sql
+  -- Query a specific category table (e.g. Marketing & Sales)
+  SELECT category, COUNT(*) as cnt FROM silver.maildata.marketing_sales GROUP BY category;
+
+  -- Several categories together
+  SELECT date[:7] as month, COUNT(*) as cnt
+  FROM (SELECT * FROM silver.maildata.marketing_sales UNION ALL BY NAME SELECT * FROM silver.maildata.work)
+  GROUP BY month ORDER BY month DESC;
+  ```
+* **Selection-Based Archival:**
+  * **Email Browser Checkboxes (`/emails`):** Select individual or page-wide emails with checkboxes and click **"Archive to DuckLake"** in the floating batch toolbar.
+  * **Age Threshold Filter (`/lakehouse`):** Archive emails older than 3 months, 6 months, 1 year, or 2 years in one click.
+  * **Category Filter (`/lakehouse`):** Target specific categories (e.g. `marketing_sales`, `newsletters`).
+* **Access:** Create an application API key in DuckLakeHouse (Settings > Application API keys) and put it in `.env` as `DUCKLAKE_API_KEY`.
+* **Python SDK (`ducklake_client.py`):** Standard-library zero-dependency client providing `write_table()`, `read_table()`, `upload_warehouse_file()`, `read_warehouse_file()`, `query()`, `flush_inlined()`, and `compact()`.
+
+### Importing mailboxes into the Warehouse
+
+```bash
+maildata warehouse-import --dry-run                          # count files and attachments only
+maildata warehouse-import --account me@example.com --year 2024
+maildata warehouse-import                                    # everything
+```
+
+```
+/srv/Warehouse/MailBoxData/me@example.com/2024/03/05/msg_111721_713cb5f1bc.mbox         # the message, byte for byte
+/srv/Warehouse/MailBoxData/me@example.com/2024/03/05/msg_111721_713cb5f1bc/invoice.pdf  # its attachments
+```
+
+* Safe to interrupt: run it again to continue. A file counts as imported once the server returns a matching SHA-256.
+* Exact copies of a message are left out, except those the local database refers to. `--all-copies` imports them too.
+* `--delete-local` moves instead of copying. MailData then reads those messages from the Warehouse, which holds the only copy, so back it up.
+* The DuckLakeHouse server must give the folder to this project, in its `server.yaml`:
+  ```yaml
+  storage:
+    project_folders:
+      maildata: [MailBoxData]
+  ```
+  The import stops before sending anything if it doesn't.
+
+---
+
+## One User or More: DuckDB and DuckLake
+
+`MAILDATA_DATABASE` in `.env` chooses the database. Everything in the app works with both.
+
+| | `duckdb` (default) | `ducklake` |
+|---|---|---|
+| For | one user on one computer | any number of users and computers |
+| Where | `databases/emails.duckdb` | project `maildata_db` in DuckLakeHouse, over https |
+| Mail files | `MailBoxData/` | newly synced mail is also sent to the Warehouse, so everyone can open it |
+
+```bash
+maildata move-to-ducklake        # import all mail, copy the database, compare it by checksum, then switch
+maildata database                # show which database is used
+maildata database use duckdb     # go back to the local file, which is never deleted
+```
+
+* Stop the web app before `move-to-ducklake`, and start it again afterwards.
+* Each further user needs MailData with `MAILDATA_DATABASE=ducklake`, `DUCKLAKE_BASE_URL` and an own `DUCKLAKE_API_KEY`.
+* All users share the same mail, tags and whitelist. There are no private mailboxes.
+* Changes made in DuckLake are not copied back to the local file.
+* In code, get a connection from `get_db()`, and write with `upsert()` and `update_rows()` from `maildata/db.py`. DuckLake has no primary keys, `INSERT OR REPLACE`, temporary tables or transactions across calls.
 
 ---
 
@@ -272,6 +358,7 @@ Edit `.env` to configure your settings:
 ```ini
 # Database Path
 DUCKDB_PATH=databases/emails.duckdb
+MAILDATA_DATABASE=duckdb             # or ducklake
 
 # Local Ollama AI Settings
 OLLAMA_HOST=http://localhost:11434
@@ -393,10 +480,18 @@ The **Server Email Browser** provides a zero-latency, direct IMAP interface for 
   * **Interactive Archiving & Immediate Purge:** Ingest selected emails into single-mbox format, record to DuckDB with `is_archived = True`, and purge immediately from the remote server with automatic list refresh.
   * **Archival Agent Modal:** Launch the background Archival Agent with custom filters and real-time job drawer progress.
 * **Emails Browser (`/emails`):** Wide-layout table with natural text wrapping and zero scrollbars. Features:
+  * Checkbox column with master "Select All" header toggle and floating batch selection toolbar.
+  * **Archive to DuckLake:** 1-click batch archival of selected emails directly to the remote DuckLake Lakehouse with optional raw `.mbox` upload and local file deletion.
   * Filter by Category (`work`, `legal`, `banking`, `finance`, etc.), Search query, Date, Mailbox, or Crypto Wallets.
   * Status tabs for All vs. Threats.
   * **View Button (`<i class="fa-regular fa-envelope-open"></i> View`):** Opens full message viewer.
   * **Info Button (`<i class="fa-solid fa-circle-info"></i>`):** Opens full RFC 2822 header and mbox metadata popup modal.
+* **DuckLake Lakehouse (`/lakehouse`):** Dedicated analytical lakehouse and storage partition manager:
+  * **Cluster Status:** Displays real-time connection state (`https://ducklake.lab.holz.one`), DuckDB engine version, and available storage space.
+  * **Archived Emails Browser:** Filter and search through emails archived in DuckLake with detail inspector modal.
+  * **Archive & Move Hub:** Bulk transfer emails and `.mbox` files by age threshold (older than 3m, 6m, 1y, 2y), category, or mailbox source, with optional local `.mbox` deletion.
+  * **Warehouse Explorer:** Browse exact RFC 822 `.mbox` raw files stored in the DuckLake warehouse with raw line preview and deletion capabilities.
+  * **DuckDB SQL Query Console:** Vectorized analytical SQL editor executing live queries against category tables (e.g. `silver.maildata.marketing_sales`) with preset queries and CSV export.
 * **Email Detail (`/emails/<id>`):**
   * Clean text view by default with collapsible quoted reply history.
   * Formatted HTML view in an isolated sandbox with zero script execution.
@@ -424,13 +519,18 @@ MailData provides flexible CLI tools for offline batch operations, automation sc
 Run the local AI agents offline from your terminal without opening the web interface:
 
 ```bash
-# Run all agents (Threat Hunting, Categorization, Thread Insights, Archival)
-python scripts/run_ai_agents.py --all --limit 50
+# Run primary local AI agents (threats, categorizer) without a limit across ./MailBoxData (threads/insights excluded by default)
+python scripts/run_ai_agents.py --all
+
+# Run Thread Insights specifically (summarizes multi-turn threads, automatically excludes marketing & ads)
+python scripts/run_ai_agents.py --threads --limit 25
+
+# Run all agents including Thread Insights
+python scripts/run_ai_agents.py --all --threads
 
 # Run specific agents
 python scripts/run_ai_agents.py --threats --limit 100
 python scripts/run_ai_agents.py --categorize --limit 100
-python scripts/run_ai_agents.py --threads --limit 25
 
 # Run Archival Agent: Bulk archive messages older than 3 months
 python scripts/run_ai_agents.py --archive --months 3
@@ -457,10 +557,10 @@ python scripts/run_ai_agents.py --all --continuous --interval 300
 #### CLI Flags for `run_ai_agents.py`:
 | Flag | Description | Default |
 | :--- | :--- | :--- |
-| `--all` | Runs all agents sequentially in a unified pipeline | `False` |
+| `--all` | Runs primary local AI agents (threats, categorizer) on `./MailBoxData` without a limit (threads/insights excluded by default) | `False` |
 | `--threats` | Executes Threat Hunting Agent (scans mbox files with OCR) | `False` |
 | `--categorize` | Executes Categorization Agent (`work`/`legal` & `banking`/`finance`) | `False` |
-| `--threads` | Executes Thread Insights & Summarizer Agent | `False` |
+| `--threads` | Executes Thread Insights & Summarizer Agent (excludes marketing, promotional, and subscription emails) | `False` |
 | `--archive` | Executes Archival Agent (Bulk, Age, or Domain/Email) | `False` |
 | `--months <int>` | Filter messages older than 1, 3, 6, or 12 months | `None` |
 | `--domains <list>` | Comma-separated domains to archive (`linkedin.com,uber.com`) | `None` |
@@ -468,7 +568,7 @@ python scripts/run_ai_agents.py --all --continuous --interval 300
 | `--account <str>` | Target account ID to archive (`all` for all accounts) | `all` |
 | `--dry-run` | Preview match counts without downloading or deleting | `False` |
 | `--no-delete-server` | Prevent purging messages from mail server after archival | `False` |
-| `--limit <int>` | Maximum records/messages to process per agent | `50` |
+| `--limit <int>` | Maximum items to process per agent (default: no limit for `--all`, 50 for individual agents; 0 for unlimited) | `None` / `50` |
 | `--model <str>` | Preferred local Ollama model | `gemma2:9b` |
 | `--fallback-model <str>` | Secondary Ollama model if preferred is unavailable | `qwen2.5:7b` |
 | `--continuous` | Runs pipeline in a persistent background daemon loop | `False` |

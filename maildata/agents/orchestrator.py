@@ -42,7 +42,7 @@ class AgentOrchestrator:
     def run_pipeline(
         self,
         agents: Optional[List[str]] = None,
-        limit: int = 100,
+        limit: Optional[int] = None,
         progress_callback: Optional[Callable[[int, int, str], None]] = None,
         **archive_kwargs,
     ) -> Dict[str, Any]:
@@ -50,7 +50,7 @@ class AgentOrchestrator:
         Runs the specified agents sequentially (or all if none specified).
         Valid agent names: 'threats', 'categorizer', 'threads', 'archive'.
         """
-        selected = agents or ["threats", "categorizer", "threads"]
+        selected = agents or ["threats", "categorizer"]
         results: Dict[str, Any] = {}
         total_steps = len(selected)
 

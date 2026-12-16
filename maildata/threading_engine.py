@@ -14,7 +14,6 @@ import hashlib
 from typing import Optional
 from email.utils import parseaddr
 import duckdb
-from maildata.config import DB_FILE
 
 
 # Common email quotation header regexes
@@ -119,16 +118,23 @@ def build_and_sync_threads(progress_callback=None) -> dict:
     Scans all emails in DuckDB, computes thread_id and thread_depth,
     strips repeated quoted text, and updates the database.
     """
-    from maildata.db import get_db
+    from maildata.db import get_db, update_rows
 
     con = get_db(read_only=False)
     try:
         # Fetch all emails
-        rows = con.execute("""
+        # In pages, because the bodies of a whole mailbox are too much for one answer from a shared database
+        rows, last_id = [], ""
+        while page := con.execute("""
             SELECT id, date, sender, recipient, subject, body, message_id, in_reply_to, mbox_source
             FROM emails
-            ORDER BY date ASC, id ASC;
-        """).fetchall()
+            WHERE id > ?
+            ORDER BY id
+            LIMIT 5000;
+        """, [last_id]).fetchall():
+            rows.extend(page)
+            last_id = page[-1][0]
+        rows.sort(key=lambda r: (r[1] is None, r[1] or "", r[0]))  # by date, undated last
 
         total = len(rows)
         if progress_callback:
@@ -218,14 +224,14 @@ def build_and_sync_threads(progress_callback=None) -> dict:
             thread_id = f"th_{hashlib.sha256(root_eid.encode('utf-8')).hexdigest()[:16]}"
             clean_body, _ = clean_email_body(item["body"])
 
-            updates.append((
-                item["message_id"],
-                item["in_reply_to"] or None,
-                thread_id,
-                clean_body,
-                depth,
-                item["id"],
-            ))
+            updates.append({
+                "id": item["id"],
+                "message_id": item["message_id"],
+                "in_reply_to": item["in_reply_to"] or None,
+                "thread_id": thread_id,
+                "clean_body": clean_body,
+                "thread_depth": depth,
+            })
 
             if progress_callback and idx % 5000 == 0:
                 progress_callback(idx, total, f"Linked {idx:,}/{total:,} conversation messages...")
@@ -234,18 +240,7 @@ def build_and_sync_threads(progress_callback=None) -> dict:
         if progress_callback:
             progress_callback(total, total, "Writing linked email chains to DuckDB...")
 
-        batch_size = 2000
-        for i in range(0, len(updates), batch_size):
-            chunk = updates[i : i + batch_size]
-            con.executemany("""
-                UPDATE emails 
-                SET message_id = ?,
-                    in_reply_to = ?,
-                    thread_id = ?,
-                    clean_body = ?,
-                    thread_depth = ?
-                WHERE id = ?;
-            """, chunk)
+        update_rows(con, "emails", updates)
 
         # Thread statistics
         thread_counts = con.execute("""

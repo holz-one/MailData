@@ -2,10 +2,10 @@ import gc
 import os
 import sys
 import atexit
+import json
 import duckdb
 from datetime import datetime
-from pathlib import Path
-from maildata.config import DB_FILE
+from maildata import config
 
 
 def _suppress_nanobind_shutdown_noise():
@@ -23,16 +23,216 @@ def _suppress_nanobind_shutdown_noise():
 atexit.register(_suppress_nanobind_shutdown_noise)
 
 
-def get_db(read_only: bool = False) -> duckdb.DuckDBPyConnection:
-    """Returns a DuckDB connection to the configured database file."""
+# Every table and column, as {table: {column: (type, default)}}. The first column is the key.
+TABLES = {
+    "emails": {
+        "id": ("VARCHAR", None),
+        "mbox_source": ("VARCHAR", None),
+        "date": ("VARCHAR", None),
+        "sender": ("VARCHAR", None),
+        "recipient": ("VARCHAR", None),
+        "subject": ("VARCHAR", None),
+        "body": ("VARCHAR", None),
+        "btc_wallets": ("VARCHAR[]", None),
+        "category": ("VARCHAR", None),
+        "ai_processed": ("BOOLEAN", "false"),
+        "is_suspicious": ("BOOLEAN", "false"),
+        "scam_type": ("VARCHAR", None),
+        "scam_confidence": ("FLOAT", None),
+        "scam_analysis": ("VARCHAR", None),
+        "is_archived": ("BOOLEAN", "true"),
+        "message_id": ("VARCHAR", None),
+        "in_reply_to": ("VARCHAR", None),
+        "thread_id": ("VARCHAR", None),
+        "clean_body": ("VARCHAR", None),
+        "thread_depth": ("INTEGER", "0"),
+    },
+    "accounts": {
+        "id": ("VARCHAR", None),
+        "name": ("VARCHAR", None),
+        "provider": ("VARCHAR", None),
+        "username": ("VARCHAR", None),
+        "host": ("VARCHAR", None),
+        "port": ("INTEGER", None),
+        "ssl": ("BOOLEAN", None),
+        "folders": ("VARCHAR[]", None),
+        "last_synced_at": ("TIMESTAMP", None),
+        "total_synced": ("INTEGER", "0"),
+        "status": ("VARCHAR", "'configured'"),
+    },
+    "email_embeddings": {
+        "email_id": ("VARCHAR", None),
+        "embedding": ("FLOAT[768]", None),
+        "model": ("VARCHAR", None),
+        "created_at": ("TIMESTAMP", "CURRENT_TIMESTAMP"),
+    },
+    "email_whitelist": {
+        "id": ("VARCHAR", None),
+        "pattern": ("VARCHAR", None),
+        "type": ("VARCHAR", "'domain'"),
+        "category": ("VARCHAR", "'work'"),
+        "notes": ("VARCHAR", None),
+        "created_at": ("TIMESTAMP", "CURRENT_TIMESTAMP"),
+    },
+    "thread_summaries": {
+        "thread_id": ("VARCHAR", None),
+        "subject": ("VARCHAR", None),
+        "email_count": ("INTEGER", None),
+        "first_date": ("VARCHAR", None),
+        "last_date": ("VARCHAR", None),
+        "participants": ("VARCHAR[]", None),
+        "summary": ("VARCHAR", None),
+        "key_insights": ("VARCHAR", None),
+        "action_items": ("VARCHAR[]", None),
+        "sentiment": ("VARCHAR", None),
+        "updated_at": ("TIMESTAMP", "CURRENT_TIMESTAMP"),
+    },
+    "threat_findings": {
+        "id": ("VARCHAR", None),
+        "email_id": ("VARCHAR", None),
+        "mbox_source": ("VARCHAR", None),
+        "date": ("VARCHAR", None),
+        "sender": ("VARCHAR", None),
+        "subject": ("VARCHAR", None),
+        "threat_type": ("VARCHAR", None),
+        "risk_level": ("VARCHAR", None),
+        "confidence": ("FLOAT", None),
+        "indicators": ("VARCHAR[]", None),
+        "summary": ("VARCHAR", None),
+        "scanned_at": ("TIMESTAMP", "CURRENT_TIMESTAMP"),
+    },
+    "archival_runs": {
+        "id": ("VARCHAR", None),
+        "account_id": ("VARCHAR", None),
+        "account_name": ("VARCHAR", None),
+        "filter_type": ("VARCHAR", None),
+        "filter_criteria": ("VARCHAR", None),
+        "total_scanned": ("INTEGER", None),
+        "total_archived": ("INTEGER", None),
+        "total_deleted": ("INTEGER", None),
+        "details_json": ("VARCHAR", None),
+        "created_at": ("TIMESTAMP", "CURRENT_TIMESTAMP"),
+    },
+}
+
+DEFAULT_WHITELIST = [
+    ("wl_mahdilaw", "*@mahdilaw.com", "domain", "legal", "Immigration legal counsel"),
+    ("wl_nccm", "*@nccm.ca", "domain", "subscriptions", "National Council of Canadian Muslims newsletter"),
+    ("wl_bholz_tpl", "*@torontopubliclibrary.ca", "domain", "personal", "Mother (Barbara Holz) - Toronto Public Library"),
+    ("wl_bholz_rogers", "bholz@rogers.com", "email", "personal", "Mother (Barbara Holz)"),
+    ("wl_bholz_bell", "bholz@bell.net", "email", "personal", "Mother (Barbara Holz)"),
+    ("wl_ges", "*@ges.com", "domain", "work", "Employer / AV Production"),
+    ("wl_psav", "*@psav.com", "domain", "work", "Employer / AV Production"),
+    ("wl_apple", "*@apple.com", "domain", "receipts", "Apple receipts and notices"),
+    ("wl_amazon", "*@amazon.com", "domain", "receipts", "Amazon orders and receipts"),
+    ("wl_amazon_ca", "*@amazon.ca", "domain", "receipts", "Amazon Canada orders and receipts"),
+    ("wl_paypal", "*@paypal.com", "domain", "receipts", "PayPal receipts"),
+]
+
+
+def get_db(read_only: bool = False):
+    """A connection to the configured database: the local DuckDB file, or the shared DuckLake."""
+    if config.DATABASE == "ducklake":
+        from maildata.lake_db import LakeConnection
+
+        return LakeConnection()
     try:
-        return duckdb.connect(DB_FILE, read_only=False)
+        return duckdb.connect(config.DB_FILE, read_only=False)
     except Exception:
-        return duckdb.connect(DB_FILE, read_only=True)
+        return duckdb.connect(config.DB_FILE, read_only=True)
+
+
+def create_table_sql(table: str, lake: bool = False) -> str:
+    """DuckLake has no primary keys or fixed-size arrays. upsert() keeps keys unique there."""
+    columns = []
+    for i, (name, (kind, default)) in enumerate(TABLES[table].items()):
+        kind = "FLOAT[]" if lake and kind.startswith("FLOAT[") else kind
+        key = " PRIMARY KEY" if i == 0 and not lake else ""
+        columns.append(f"{name} {kind}{f' DEFAULT {default}' if default else ''}{key}")
+    return f"CREATE TABLE IF NOT EXISTS {table} ({', '.join(columns)})"
+
+
+def _batches(rows: list[dict], max_rows: int = 2000, max_bytes: int = 8_000_000):
+    """The rows as JSON arrays of a size one statement can take."""
+    def clean(value):
+        # Mail can hold characters that a database text column can't
+        return value.replace("\x00", "").encode("utf-8", "replace").decode() if isinstance(value, str) else value
+
+    batch, size = [], 0
+    for row in rows:
+        item = json.dumps({k: [clean(x) for x in v] if isinstance(v, (list, tuple)) else clean(v) for k, v in row.items()}, default=str)
+        if batch and (len(batch) >= max_rows or size + len(item) > max_bytes):
+            yield f"[{','.join(batch)}]"
+            batch, size = [], 0
+        batch.append(item)
+        size += len(item)
+    if batch:
+        yield f"[{','.join(batch)}]"
+
+
+def _rows_source(table: str, columns: list[str]) -> str:
+    """SQL that turns one JSON parameter into typed rows."""
+    types = json.dumps([{c: TABLES[table][c][0].replace("FLOAT[768]", "FLOAT[]") for c in columns}])
+    return f"(SELECT unnest(from_json(?, '{types}'), max_depth := 2))"
+
+
+def _same_columns(rows: list[dict]) -> list[str]:
+    columns = list(rows[0])
+    if any(row.keys() != rows[0].keys() for row in rows):
+        raise ValueError("All rows must have the same columns")
+    return columns
+
+
+def upsert(con, table: str, rows: list[dict], replace: bool = True) -> None:
+    """
+    Inserts rows, all with the same columns. A row whose key exists is updated, or with replace=False left alone.
+    Works the same in DuckDB and DuckLake.
+    """
+    key = next(iter(TABLES[table]))
+    rows = list({r[key]: r for r in (rows if replace else reversed(rows))}.values())  # a key may appear only once
+    if not rows:
+        return
+    columns = _same_columns(rows)
+    others = [c for c in columns if c != key]
+    sql = f"MERGE INTO {table} t USING {_rows_source(table, columns)} s ON t.{key} = s.{key}"
+    if replace and others:
+        sql += f" WHEN MATCHED THEN UPDATE SET {', '.join(f'{c} = s.{c}' for c in others)}"
+    sql += f" WHEN NOT MATCHED THEN INSERT ({', '.join(columns)}) VALUES ({', '.join(f's.{c}' for c in columns)})"
+    for batch in _batches(rows):
+        con.execute(sql, [batch])
+
+
+def update_rows(con, table: str, rows: list[dict]) -> None:
+    """Sets the given columns on existing rows, many per statement. Each row needs the table's key."""
+    if not rows:
+        return
+    key = next(iter(TABLES[table]))
+    columns = _same_columns(rows)
+    sets = ", ".join(f"{c} = s.{c}" for c in columns if c != key)
+    for batch in _batches(rows):
+        con.execute(f"UPDATE {table} SET {sets} FROM {_rows_source(table, columns)} s WHERE {table}.{key} = s.{key}", [batch])
+
+
+def _seed_whitelist(con) -> None:
+    if con.execute("SELECT COUNT(*) FROM email_whitelist;").fetchone()[0] == 0:
+        columns = ("id", "pattern", "type", "category", "notes")
+        upsert(con, "email_whitelist", [dict(zip(columns, rule)) for rule in DEFAULT_WHITELIST], replace=False)
+    else:
+        # Ensure Mahdilaw is categorized as legal per user requirement
+        con.execute("""
+            UPDATE email_whitelist SET category = 'legal'
+            WHERE (id = 'wl_mahdilaw' OR pattern LIKE '%mahdilaw%') AND category IS DISTINCT FROM 'legal';
+        """)
 
 
 def init_db(con: duckdb.DuckDBPyConnection | None = None) -> None:
-    """Initializes tables for emails, accounts, and vector embeddings."""
+    """Creates missing tables, in whichever database is configured."""
+    if con is None and config.DATABASE == "ducklake":
+        from maildata.lake_db import ensure_ready
+
+        ensure_ready(_seed_whitelist)
+        return
+
     close_after = False
     if con is None:
         con = get_db(read_only=False)
@@ -465,6 +665,17 @@ def get_category_groups() -> list[dict]:
             "unclassified": {"label": "Unclassified (Awaiting AI)", "icon": "fa-circle-question", "color": "slate"},
         }
 
+        top_senders: dict[str, list[dict]] = {}
+        for cat, sender, scnt in con.execute("""
+            SELECT COALESCE(category, 'unclassified') as cat, sender, COUNT(*) as scnt
+            FROM emails
+            GROUP BY cat, sender
+            QUALIFY ROW_NUMBER() OVER (PARTITION BY cat ORDER BY scnt DESC, sender) <= 3
+            ORDER BY cat, scnt DESC, sender;
+        """).fetchall():
+            if sender:
+                top_senders.setdefault(cat, []).append({"sender": sender, "count": scnt})
+
         result = []
         for cat, cnt, susp, arch, latest in rows:
             meta = CATEGORY_METADATA.get(cat, {
@@ -472,15 +683,6 @@ def get_category_groups() -> list[dict]:
                 "icon": "fa-folder",
                 "color": "indigo"
             })
-            top_senders = con.execute("""
-                SELECT sender, COUNT(*) as scnt 
-                FROM emails 
-                WHERE COALESCE(category, 'unclassified') = ?
-                GROUP BY sender 
-                ORDER BY scnt DESC 
-                LIMIT 3;
-            """, [cat]).fetchall()
-
             result.append({
                 "category": cat,
                 "label": meta["label"],
@@ -491,7 +693,7 @@ def get_category_groups() -> list[dict]:
                 "suspicious_count": susp,
                 "archived_count": arch,
                 "latest_date": latest,
-                "top_senders": [{"sender": s[0], "count": s[1]} for s in top_senders if s[0]]
+                "top_senders": top_senders.get(cat, [])
             })
         return result
     finally:
@@ -581,22 +783,19 @@ def save_account_record(account_data: dict) -> None:
     """Saves or updates account metadata in the database."""
     con = get_db(read_only=False)
     try:
-        con.execute("""
-            INSERT OR REPLACE INTO accounts (id, name, provider, username, host, port, ssl, folders, last_synced_at, total_synced, status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, [
-            account_data["id"],
-            account_data.get("name", account_data["id"]),
-            account_data.get("provider", "custom"),
-            account_data.get("username", ""),
-            account_data.get("host", ""),
-            int(account_data.get("port", 993)),
-            bool(account_data.get("ssl", True)),
-            account_data.get("folders", ["INBOX"]),
-            account_data.get("last_synced_at"),
-            account_data.get("total_synced", 0),
-            account_data.get("status", "configured")
-        ])
+        upsert(con, "accounts", [{
+            "id": account_data["id"],
+            "name": account_data.get("name", account_data["id"]),
+            "provider": account_data.get("provider", "custom"),
+            "username": account_data.get("username", ""),
+            "host": account_data.get("host", ""),
+            "port": int(account_data.get("port", 993)),
+            "ssl": bool(account_data.get("ssl", True)),
+            "folders": account_data.get("folders", ["INBOX"]),
+            "last_synced_at": account_data.get("last_synced_at"),
+            "total_synced": account_data.get("total_synced", 0),
+            "status": account_data.get("status", "configured"),
+        }])
     finally:
         con.close()
         del con
@@ -653,22 +852,18 @@ def save_archival_run(record: dict) -> None:
     from datetime import datetime
     con = get_db(read_only=False)
     try:
-        con.execute("""
-            INSERT OR REPLACE INTO archival_runs 
-            (id, account_id, account_name, filter_type, filter_criteria, total_scanned, total_archived, total_deleted, details_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-        """, [
-            record.get("id"),
-            record.get("account_id"),
-            record.get("account_name"),
-            record.get("filter_type"),
-            record.get("filter_criteria"),
-            record.get("total_scanned", 0),
-            record.get("total_archived", 0),
-            record.get("total_deleted", 0),
-            record.get("details_json", "{}"),
-            record.get("created_at") or datetime.now().isoformat()
-        ])
+        upsert(con, "archival_runs", [{
+            "id": record.get("id"),
+            "account_id": record.get("account_id"),
+            "account_name": record.get("account_name"),
+            "filter_type": record.get("filter_type"),
+            "filter_criteria": record.get("filter_criteria"),
+            "total_scanned": record.get("total_scanned", 0),
+            "total_archived": record.get("total_archived", 0),
+            "total_deleted": record.get("total_deleted", 0),
+            "details_json": record.get("details_json", "{}"),
+            "created_at": record.get("created_at") or datetime.now().isoformat(),
+        }])
     finally:
         con.close()
         del con
@@ -1204,15 +1399,14 @@ def apply_whitelist_to_existing_emails() -> dict:
                 unflagged.append((target_cat, eid))
 
         if unflagged:
-            con.executemany("""
-                UPDATE emails 
-                SET is_suspicious = FALSE,
-                    scam_type = NULL,
-                    scam_confidence = 0.0,
-                    scam_analysis = 'Cleared by whitelist rule.',
-                    category = ?
-                WHERE id = ?;
-            """, unflagged)
+            update_rows(con, "emails", [{
+                "id": eid,
+                "is_suspicious": False,
+                "scam_type": None,
+                "scam_confidence": 0.0,
+                "scam_analysis": "Cleared by whitelist rule.",
+                "category": category,
+            } for category, eid in unflagged])
 
         return {
             "total_suspicious_before": len(rows),
@@ -1236,36 +1430,19 @@ def upsert_thread_summary(data: dict) -> None:
     now_str = datetime.now().isoformat()
     con = get_db(read_only=False)
     try:
-        con.execute("""
-            INSERT INTO thread_summaries (
-                thread_id, subject, email_count, first_date, last_date,
-                participants, summary, key_insights, action_items, sentiment, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (thread_id) DO UPDATE SET
-                subject = EXCLUDED.subject,
-                email_count = EXCLUDED.email_count,
-                first_date = EXCLUDED.first_date,
-                last_date = EXCLUDED.last_date,
-                participants = EXCLUDED.participants,
-                summary = EXCLUDED.summary,
-                key_insights = EXCLUDED.key_insights,
-                action_items = EXCLUDED.action_items,
-                sentiment = EXCLUDED.sentiment,
-                updated_at = ?;
-        """, [
-            data.get("thread_id"),
-            data.get("subject", ""),
-            data.get("email_count", 1),
-            data.get("first_date", ""),
-            data.get("last_date", ""),
-            data.get("participants", []),
-            data.get("summary", ""),
-            data.get("key_insights", ""),
-            data.get("action_items", []),
-            data.get("sentiment", "informational"),
-            now_str,
-            now_str
-        ])
+        upsert(con, "thread_summaries", [{
+            "thread_id": data.get("thread_id"),
+            "subject": data.get("subject", ""),
+            "email_count": data.get("email_count", 1),
+            "first_date": data.get("first_date", ""),
+            "last_date": data.get("last_date", ""),
+            "participants": data.get("participants", []),
+            "summary": data.get("summary", ""),
+            "key_insights": data.get("key_insights", ""),
+            "action_items": data.get("action_items", []),
+            "sentiment": data.get("sentiment", "informational"),
+            "updated_at": now_str,
+        }])
     finally:
         con.close()
 

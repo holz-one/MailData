@@ -23,7 +23,7 @@ class ThreadInsightsAgent(BaseAgent):
         self,
         preferred_model: str = "gemma2:9b",
         fallback_model: str = "qwen2.5:7b",
-        timeout: int = 40,
+        timeout: int = 120,
     ):
         super().__init__(
             name="ThreadInsightsAgent",
@@ -36,8 +36,17 @@ class ThreadInsightsAgent(BaseAgent):
         """
         Analyzes a single email chain / conversation thread using local LLM.
         Generates thread summary, key decisions, action items, and tone.
+        Explicitly excludes marketing, advertising, newsletters, and promotional emails.
         """
         if not messages:
+            return {}
+
+        # Exclude marketing and advertising emails from generating thread insights
+        EXCLUDED_CATEGORIES = {"marketing_sales", "newsletters", "subscriptions", "spam", "scam_fraud"}
+        msg_categories = {str(m.get("category") or "").lower() for m in messages if m.get("category")}
+        # If thread consists solely of marketing/advertising/promotional messages, skip
+        if msg_categories and msg_categories.issubset(EXCLUDED_CATEGORIES):
+            logger.debug("Skipping thread insights for marketing/advertising thread: %s", thread_id)
             return {}
 
         # 1. Collect thread metadata
@@ -136,6 +145,8 @@ Return ONLY a valid JSON object matching this schema:
                     FROM emails e
                     LEFT JOIN thread_summaries ts ON e.thread_id = ts.thread_id
                     WHERE e.thread_id IS NOT NULL AND e.thread_id != '' AND ts.thread_id IS NULL
+                      AND e.mbox_source LIKE 'MailBoxData/%'
+                      AND (e.category IS NULL OR e.category NOT IN ('marketing_sales', 'newsletters', 'subscriptions', 'spam', 'scam_fraud'))
                     GROUP BY e.thread_id
                     HAVING cnt > 1
                     ORDER BY cnt DESC
@@ -145,6 +156,8 @@ Return ONLY a valid JSON object matching this schema:
                     SELECT thread_id, COUNT(*) as cnt
                     FROM emails
                     WHERE thread_id IS NOT NULL AND thread_id != ''
+                      AND mbox_source LIKE 'MailBoxData/%'
+                      AND (category IS NULL OR category NOT IN ('marketing_sales', 'newsletters', 'subscriptions', 'spam', 'scam_fraud'))
                     GROUP BY thread_id
                     ORDER BY cnt DESC
                 """
@@ -153,6 +166,8 @@ Return ONLY a valid JSON object matching this schema:
                     SELECT thread_id, COUNT(*) as cnt
                     FROM emails
                     WHERE thread_id IS NOT NULL AND thread_id != ''
+                      AND mbox_source LIKE 'MailBoxData/%'
+                      AND (category IS NULL OR category NOT IN ('marketing_sales', 'newsletters', 'subscriptions', 'spam', 'scam_fraud'))
                     GROUP BY thread_id
                     HAVING cnt > 1
                     ORDER BY cnt DESC

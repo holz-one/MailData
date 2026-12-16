@@ -20,29 +20,30 @@ from maildata.agents.orchestrator import AgentOrchestrator
 
 def main():
     parser = argparse.ArgumentParser(
-        description="MailData Offline Local AI Multi-Agent Pipeline: Threat Hunting, Granular Categorization, and Thread Insights.",
+        description="MailData Offline Local AI Multi-Agent Pipeline: Threat Hunting, Granular Categorization, Thread Insights, and Archival.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  python scripts/run_ai_agents.py --all --limit 50
+  python scripts/run_ai_agents.py --all
   python scripts/run_ai_agents.py --threads --limit 20
   python scripts/run_ai_agents.py --categorize --limit 100
   python scripts/run_ai_agents.py --threats --limit 100
+  python scripts/run_ai_agents.py --archive --months 3
   python scripts/run_ai_agents.py --all --continuous --interval 300
         """,
     )
 
-    parser.add_argument("--all", action="store_true", help="Run all AI agents sequentially.")
-    parser.add_argument("--threads", action="store_true", help="Run Thread Insights & Summarization Agent.")
-    parser.add_argument("--categorize", action="store_true", help="Run Granular Categorization Agent (Work/Legal & Banking/Finance).")
-    parser.add_argument("--threats", action="store_true", help="Run Comprehensive Threat Hunting Agent.")
-    parser.add_argument("--archive", action="store_true", help="Run Archival Agent (Bulk, Age, or Domain/Email).")
+    parser.add_argument("--all", action="store_true", help="Run local AI agents (threats, categorizer) sequentially on ./MailBoxData without a limit (threads/insights excluded by default).")
+    parser.add_argument("--threads", action="store_true", help="Run Thread Insights & Summarization Agent on ./MailBoxData (excludes marketing & ads).")
+    parser.add_argument("--categorize", action="store_true", help="Run Granular Categorization Agent on ./MailBoxData.")
+    parser.add_argument("--threats", action="store_true", help="Run Comprehensive Threat Hunting Agent on ./MailBoxData.")
+    parser.add_argument("--archive", action="store_true", help="Run Archival Agent (Bulk, Age, or Domain/Email from external mail server).")
     parser.add_argument("--months", type=int, choices=[1, 3, 6, 12], help="Archive messages older than 1, 3, 6, or 12 months.")
     parser.add_argument("--domains", type=str, help="Comma-separated domains/emails to archive (e.g. linkedin.com,uber.com,amazon.com).")
     parser.add_argument("--account", type=str, default="all", help="Target account ID to archive (default: all).")
     parser.add_argument("--no-delete-server", action="store_true", help="Do NOT delete messages from server after archiving.")
     parser.add_argument("--dry-run", action="store_true", help="Simulate archival and preview counts without downloading or deleting.")
-    parser.add_argument("--limit", type=int, default=50, help="Maximum items to process per agent (default: 50).")
+    parser.add_argument("--limit", type=int, default=None, help="Maximum items to process per agent (default: no limit for --all, 50 for individual agents).")
     parser.add_argument("--model", type=str, default="gemma2:9b", help="Target Ollama model (default: gemma2:9b).")
     parser.add_argument("--fallback-model", type=str, default="qwen2.5:7b", help="Fallback Ollama model (default: qwen2.5:7b).")
     parser.add_argument("--continuous", action="store_true", help="Run continuously in offline background loop.")
@@ -61,11 +62,23 @@ Examples:
     if args.archive:
         selected_agents.append("archive")
 
-    # If --all or no specific agent chosen, default to the three continuous analysis agents
-    if args.all:
-        selected_agents = ["threats", "categorizer", "threads", "archive"]
-    elif not selected_agents:
-        selected_agents = ["threats", "categorizer", "threads"]
+    # If --all or no specific agent chosen, default to threats and categorizer (threads/insights excluded by default)
+    if args.all or not selected_agents:
+        selected_agents = ["threats", "categorizer"]
+        if args.threads and "threads" not in selected_agents:
+            selected_agents.append("threads")
+        if args.archive and "archive" not in selected_agents:
+            selected_agents.append("archive")
+
+    # Determine effective limit:
+    # When running --all, there should be NO limit unless the user explicitly passes --limit
+    if args.all and args.limit is None:
+        effective_limit = None
+    elif args.limit is not None:
+        effective_limit = args.limit if args.limit > 0 else None
+    else:
+        # Default for running individual agents when --limit is not passed
+        effective_limit = 50
 
     archive_domain_list = (
         [d.strip() for d in args.domains.split(",") if d.strip()]
@@ -81,11 +94,13 @@ Examples:
         "dry_run": args.dry_run,
     }
 
+    limit_desc = f"{effective_limit} per agent" if effective_limit else "No limit (All matching items in ./MailBoxData)"
     print("=" * 68)
     print("  MailData • Local AI Multi-Agent Offline Pipeline")
+    print(f"  Target Scope: Local .mbox files in ./MailBoxData")
     print(f"  Target Model: {args.model} (Fallback: {args.fallback_model})")
     print(f"  Selected Agents: {', '.join(selected_agents)}")
-    print(f"  Batch Limit: {args.limit} per agent")
+    print(f"  Batch Limit: {limit_desc}")
     print("=" * 68)
 
     # Initialize DuckDB tables and normalize categories
@@ -106,7 +121,7 @@ Examples:
         try:
             orchestrator.run_continuous(
                 interval_seconds=args.interval,
-                limit_per_cycle=args.limit,
+                limit_per_cycle=effective_limit or 50,
             )
         except KeyboardInterrupt:
             print("\n[INFO] Stopped by user.")
@@ -115,7 +130,7 @@ Examples:
         start_time = time.time()
         results = orchestrator.run_pipeline(
             agents=selected_agents,
-            limit=args.limit,
+            limit=effective_limit,
             progress_callback=cli_progress,
             **archive_kwargs,
         )

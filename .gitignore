@@ -21,3 +21,7 @@ mail/
 private_docs/
 .pytest_cache/
 .ruff_cache/
+
+# Local AI agent configuration overrides
+GEMINI.local.md
+.agents/rules/*.local.md
