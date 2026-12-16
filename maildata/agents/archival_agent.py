@@ -177,8 +177,8 @@ class ArchivalAgent(BaseAgent):
                         if sel_stat != "OK":
                             continue
 
-                    # Build search queries
-                    matched_mids = set()
+                    # Build search queries. UIDs, not message numbers: those shift after each deletion
+                    matched_uids = set()
 
                     cutoff_str = None
                     if months:
@@ -191,33 +191,33 @@ class ArchivalAgent(BaseAgent):
                             if cutoff_str:
                                 search_args.append(f"BEFORE {cutoff_str}")
                             search_args.append(f'FROM "{dom.strip()}"')
-                            stat, res = client.client.search(None, *search_args)
+                            stat, res = client.client.uid("SEARCH", None, *search_args)
                             if stat == "OK" and res and res[0]:
-                                for mid in res[0].split():
-                                    matched_mids.add(mid)
+                                for uid in res[0].split():
+                                    matched_uids.add(uid)
                                     by_domain_counts[dom] = by_domain_counts.get(dom, 0) + 1
                     elif cutoff_str:
-                        stat, res = client.client.search(None, f"BEFORE {cutoff_str}")
+                        stat, res = client.client.uid("SEARCH", None, f"BEFORE {cutoff_str}")
                         if stat == "OK" and res and res[0]:
-                            for mid in res[0].split():
-                                matched_mids.add(mid)
+                            for uid in res[0].split():
+                                matched_uids.add(uid)
                     else:
-                        stat, res = client.client.search(None, "ALL")
+                        stat, res = client.client.uid("SEARCH", None, "ALL")
                         if stat == "OK" and res and res[0]:
-                            for mid in res[0].split():
-                                matched_mids.add(mid)
+                            for uid in res[0].split():
+                                matched_uids.add(uid)
 
                     # Sort numerically ascending so older emails are processed and archived first
-                    sorted_mids = sorted(matched_mids, key=lambda m: int(m) if m.isdigit() else 0)
-                    folder_mids = sorted_mids[:limit] if (limit is not None and limit > 0) else sorted_mids
-                    total_scanned += len(folder_mids)
+                    sorted_uids = sorted(matched_uids, key=lambda m: int(m) if m.isdigit() else 0)
+                    folder_uids = sorted_uids[:limit] if (limit is not None and limit > 0) else sorted_uids
+                    total_scanned += len(folder_uids)
 
                     if dry_run:
-                        total_archived += len(folder_mids)
-                        by_folder_counts[f"{acc_name}:{folder_name}"] = len(folder_mids)
+                        total_archived += len(folder_uids)
+                        by_folder_counts[f"{acc_name}:{folder_name}"] = len(folder_uids)
                         continue
 
-                    if not folder_mids:
+                    if not folder_uids:
                         continue
 
                     con = get_db(read_only=False)
@@ -225,21 +225,17 @@ class ArchivalAgent(BaseAgent):
                     folder_archived = 0
 
                     try:
-                        for mid in folder_mids:
+                        for uid in folder_uids:
+                            uid_str = uid.decode()
                             try:
-                                stat, fetch_res = client.client.fetch(mid, "(RFC822 UID)")
+                                stat, fetch_res = client.client.uid("FETCH", uid_str, "(RFC822)")
                                 if stat != "OK" or not fetch_res:
                                     continue
 
                                 raw_bytes = None
-                                uid_str = mid.decode()
                                 for part in fetch_res:
                                     if isinstance(part, tuple) and len(part) == 2:
                                         raw_bytes = part[1]
-                                        meta = part[0].decode(errors="ignore") if isinstance(part[0], bytes) else str(part[0])
-                                        u_match = re.search(r"UID\s+(\d+)", meta)
-                                        if u_match:
-                                            uid_str = u_match.group(1)
                                         break
 
                                 if not raw_bytes:
@@ -317,11 +313,12 @@ class ArchivalAgent(BaseAgent):
                                 # Purge from server right away after successful archive
                                 if delete_from_server:
                                     try:
-                                        client.client.store(mid, "+FLAGS", "(\\Deleted)")
-                                        client.client.expunge()
-                                        total_deleted += 1
+                                        if client.delete_uid(uid_str):
+                                            total_deleted += 1
+                                        else:
+                                            logger.warning(f"UID {uid_str} was archived, but the server did not remove it")
                                     except Exception as del_err:
-                                        logger.warning(f"Error purging mid {mid}: {del_err}")
+                                        logger.warning(f"Error purging UID {uid_str}: {del_err}")
 
                                 if progress_callback and total_archived % 5 == 0:
                                     progress_callback(
@@ -331,14 +328,7 @@ class ArchivalAgent(BaseAgent):
                                     )
 
                             except Exception as email_err:
-                                logger.error(f"Error archiving mid {mid}: {email_err}")
-
-                        # Final expunge to guarantee commit
-                        if delete_from_server and folder_archived > 0:
-                            try:
-                                client.client.expunge()
-                            except Exception:
-                                pass
+                                logger.error(f"Error archiving UID {uid_str}: {email_err}")
 
                         by_folder_counts[f"{acc_name}:{folder_name}"] = folder_archived
 

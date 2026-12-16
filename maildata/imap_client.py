@@ -83,13 +83,27 @@ class IMAPSyncClient:
         except Exception as e:
             return False, f"Connection error: {str(e)}"
 
+    def delete_uid(self, uid: str) -> bool:
+        """
+        Permanently deletes one message from the open folder, and nothing else.
+
+        Uses the UID because message numbers shift after each deletion. Returns False if the server
+        did not confirm it, or if it can only expunge the whole folder and that would also remove
+        other messages marked as deleted; this message is then only marked as deleted.
+        """
+        status, _ = self.client.uid("STORE", uid, "+FLAGS.SILENT", "(\\Deleted)")
+        if status != "OK":
+            return False
+        if "UIDPLUS" in self.client.capabilities:
+            return self.client.uid("EXPUNGE", uid)[0] == "OK"
+        status, found = self.client.uid("SEARCH", None, "DELETED")
+        if status != "OK" or not found or (found[0] or b"").split() != [uid.encode()]:
+            return False
+        return self.client.expunge()[0] == "OK"
+
     def disconnect(self) -> None:
-        """Logs out and closes connection."""
+        """Logs out. Not close(): that permanently removes every message marked as deleted in the open folder."""
         if self.client:
-            try:
-                self.client.close()
-            except Exception:
-                pass
             try:
                 self.client.logout()
             except Exception:
