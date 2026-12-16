@@ -76,7 +76,6 @@ Issues = "https://github.com/salamcast/MailData/issues"
 [project.scripts]
 maildata = "maildata.cli:main"
 maildata-web = "maildata.cli:main"
-maildata-cli = "mbox2db:main"
 maildata-postgres = "mbox2postgres:main"
 
 [tool.setuptools]
