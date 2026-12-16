@@ -11,7 +11,8 @@ from pathlib import Path
 from flask import Blueprint, render_template, request, jsonify, abort
 
 from maildata.config import BASE_DIR, get_configured_accounts
-from maildata.db import get_db, update_server_message_count
+from maildata.db import get_db, update_server_message_count, upsert
+from maildata.warehouse_import import share_new_mail
 from maildata.imap_client import IMAPSyncClient
 from maildata.migrator import resolve_account_folder, resolve_date_path, write_single_email_mbox
 from maildata.parser import clean_body_from_message, decode_mime_header, parse_date_iso
@@ -300,6 +301,7 @@ def execute_server_archive(
     deleted_count = 0
     archived_uids = []
     con = get_db(read_only=False)
+    stored_files = []
 
     try:
         # Select folder in readwrite mode so messages can be expunged immediately
@@ -356,24 +358,29 @@ def execute_server_archive(
                 email_id = f"imap_{uid_str}_{msg_hash}"
                 thread_id = hashlib.sha256((message_id or email_id).encode()).hexdigest()[:16]
 
-                con.execute("""
-                    INSERT OR REPLACE INTO emails (
-                        id, mbox_source, date, sender, recipient, subject, body, 
-                        btc_wallets, category, ai_processed, is_suspicious, scam_type,
-                        scam_confidence, scam_analysis, is_archived, message_id,
-                        in_reply_to, thread_id, clean_body, thread_depth
-                    ) VALUES (
-                        ?, ?, ?, ?, ?, ?, ?, 
-                        ?, ?, ?, ?, ?,
-                        ?, ?, ?, ?,
-                        ?, ?, ?, ?
-                    );
-                """, [
-                    email_id, mbox_source_rel, date_iso, sender, recipient, subject, body_text[:10000],
-                    [], "work", False, False, None,
-                    0.0, None, True, message_id,
-                    in_reply_to, thread_id, cleaned_body[:10000], 0
-                ])
+                upsert(con, "emails", [{
+                    "id": email_id,
+                    "mbox_source": mbox_source_rel,
+                    "date": date_iso,
+                    "sender": sender,
+                    "recipient": recipient,
+                    "subject": subject,
+                    "body": body_text[:10000],
+                    "btc_wallets": [],
+                    "category": "work",
+                    "ai_processed": False,
+                    "is_suspicious": False,
+                    "scam_type": None,
+                    "scam_confidence": 0.0,
+                    "scam_analysis": None,
+                    "is_archived": True,
+                    "message_id": message_id,
+                    "in_reply_to": in_reply_to,
+                    "thread_id": thread_id,
+                    "clean_body": cleaned_body[:10000],
+                    "thread_depth": 0,
+                }])
+                stored_files.append(mbox_source_rel)
 
                 archived_count += 1
                 archived_uids.append(uid_str)
@@ -415,6 +422,7 @@ def execute_server_archive(
     finally:
         con.close()
         client.disconnect()
+        share_new_mail(stored_files)
 
     summary_msg = f"Successfully archived {archived_count} email(s) into single-mbox store" + (
         f" and purged {deleted_count} from mail server." if delete_from_server else "."

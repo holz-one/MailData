@@ -1,10 +1,9 @@
-import duckdb
 from maildata.db import get_db
 
 
 def deduplicate_database() -> dict:
     """
-    Deduplicates the DuckDB emails table by sender, subject, and date.
+    Deduplicates the emails table by sender, subject, and date.
     Preserves the best canonical record (prioritizing INBOX and Archive over All Mail, Junk, Trash).
     Safely cleans up duplicate IDs and any associated embeddings.
     """
@@ -13,8 +12,7 @@ def deduplicate_database() -> dict:
         total_before = con.execute("SELECT COUNT(*) FROM emails;").fetchone()[0]
 
         # Identify duplicate IDs beyond row_num 1
-        con.execute("""
-            CREATE TEMP TABLE duplicate_ids AS
+        duplicates = [r[0] for r in con.execute("""
             SELECT id FROM (
                 SELECT id,
                        ROW_NUMBER() OVER (
@@ -33,14 +31,11 @@ def deduplicate_database() -> dict:
                        ) as row_num
                 FROM emails
             ) WHERE row_num > 1;
-        """)
+        """).fetchall()]
 
-        dupe_count = con.execute("SELECT COUNT(*) FROM duplicate_ids;").fetchone()[0]
-        if dupe_count > 0:
-            con.execute("DELETE FROM email_embeddings WHERE email_id IN (SELECT id FROM duplicate_ids);")
-            con.execute("DELETE FROM emails WHERE id IN (SELECT id FROM duplicate_ids);")
-
-        con.execute("DROP TABLE IF EXISTS duplicate_ids;")
+        if duplicates:
+            con.execute("DELETE FROM email_embeddings WHERE email_id IN (SELECT unnest(?::VARCHAR[]));", [duplicates])
+            con.execute("DELETE FROM emails WHERE id IN (SELECT unnest(?::VARCHAR[]));", [duplicates])
 
         total_after = con.execute("SELECT COUNT(*) FROM emails;").fetchone()[0]
         duplicates_removed = total_before - total_after

@@ -8,7 +8,7 @@ from maildata.config import (
     LOCAL_EMBEDDING_MODEL, 
     EMBEDDING_PROVIDER
 )
-from maildata.db import get_db
+from maildata.db import get_db, upsert
 
 EMBEDDING_DIM = 768
 GEMINI_EMBED_URL = "https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:batchEmbedContents"
@@ -212,11 +212,9 @@ def index_emails_batch(limit: int = 100) -> int:
 
         embeddings, model_name = get_embeddings_for_texts(texts)
 
-        for eid, emb in zip(email_ids, embeddings):
-            con.execute("""
-                INSERT OR REPLACE INTO email_embeddings (email_id, embedding, model)
-                VALUES (?, ?, ?);
-            """, [eid, emb, model_name])
+        upsert(con, "email_embeddings", [
+            {"email_id": eid, "embedding": emb, "model": model_name} for eid, emb in zip(email_ids, embeddings)
+        ])
 
         return len(email_ids)
     finally:
@@ -242,7 +240,7 @@ def vector_search(query_text: str, limit: int = 20) -> list[dict]:
                 e.btc_wallets,
                 e.category,
                 ee.model,
-                array_cosine_similarity(ee.embedding, ?::FLOAT[768]) AS similarity_score
+                array_cosine_similarity(ee.embedding::FLOAT[768], ?::FLOAT[768]) AS similarity_score
             FROM emails e
             JOIN email_embeddings ee ON e.id = ee.email_id
             ORDER BY similarity_score DESC

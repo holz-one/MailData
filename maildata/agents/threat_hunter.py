@@ -9,7 +9,7 @@ import re
 import uuid
 from typing import Optional, Dict, Any, List, Callable
 from maildata.agents.base import BaseAgent
-from maildata.db import get_db, record_threat_finding, is_sender_whitelisted
+from maildata.db import get_db, record_threat_finding, is_sender_whitelisted, update_rows
 from maildata.parser import locate_mbox_message
 from maildata.scam_detector import heuristic_scam_score, extract_ocr_from_email_attachments, get_cached_whitelist
 from maildata.security import inspect_email_links, sanitize_image_data
@@ -332,15 +332,8 @@ Return ONLY a valid JSON object:
                     )
 
             # Update emails table with threat flags
-            con.executemany("""
-                UPDATE emails
-                SET is_suspicious = ?,
-                    scam_type = ?,
-                    scam_confidence = ?,
-                    scam_analysis = ?,
-                    ai_processed = TRUE
-                WHERE id = ?;
-            """, email_updates)
+            columns = ("is_suspicious", "scam_type", "scam_confidence", "scam_analysis", "id")
+            update_rows(con, "emails", [{**dict(zip(columns, u)), "ai_processed": True} for u in email_updates])
 
             return {
                 "processed": total,

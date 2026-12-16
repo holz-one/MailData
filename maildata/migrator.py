@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from maildata.config import BASE_DIR
-from maildata.db import get_db
+from maildata.db import get_db, update_rows, upsert
 from maildata.embeddings import generate_ollama_embeddings
 from maildata.parser import parse_date_iso
 from maildata.scam_detector import analyze_with_ollama, heuristic_scam_score
@@ -341,11 +341,9 @@ def migrate_single_mbox_source(
                 b_ids = ids_to_embed[b_idx : b_idx + batch_size]
                 vectors = generate_ollama_embeddings(b_texts, model="nomic-embed-text")
                 if vectors:
-                    for eid, vec in zip(b_ids, vectors):
-                        con_emb.execute("""
-                            INSERT OR REPLACE INTO email_embeddings (email_id, embedding, model)
-                            VALUES (?, ?, 'nomic-embed-text');
-                        """, [eid, vec])
+                    upsert(con_emb, "email_embeddings", [
+                        {"email_id": eid, "embedding": vec, "model": "nomic-embed-text"} for eid, vec in zip(b_ids, vectors)
+                    ])
         except Exception as emb_err:
             print(f"Warning: Batch embedding error: {emb_err}")
         finally:
@@ -357,28 +355,17 @@ def migrate_single_mbox_source(
 
     con_write = get_db(read_only=False)
     try:
-        for u in processed_updates:
-            con_write.execute("""
-                UPDATE emails 
-                SET mbox_source = ?,
-                    is_archived = ?,
-                    category = ?,
-                    is_suspicious = ?,
-                    scam_type = ?,
-                    scam_confidence = ?,
-                    scam_analysis = ?,
-                    ai_processed = TRUE
-                WHERE id = ?;
-            """, [
-                u["new_source"],
-                u["is_archived"],
-                u["category"],
-                u["is_suspicious"],
-                u["scam_type"],
-                u["scam_confidence"],
-                u["scam_analysis"],
-                u["id"],
-            ])
+        update_rows(con_write, "emails", [{
+            "id": u["id"],
+            "mbox_source": u["new_source"],
+            "is_archived": u["is_archived"],
+            "category": u["category"],
+            "is_suspicious": u["is_suspicious"],
+            "scam_type": u["scam_type"],
+            "scam_confidence": u["scam_confidence"],
+            "scam_analysis": u["scam_analysis"],
+            "ai_processed": True,
+        } for u in processed_updates])
     finally:
         con_write.close()
 

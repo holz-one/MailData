@@ -18,10 +18,9 @@ import mailbox
 import os
 import sys
 from pathlib import Path
-import pandas as pd
 
 from maildata.config import DB_FILE, FLASK_HOST, FLASK_PORT
-from maildata.db import init_db, get_db, get_stats
+from maildata.db import init_db, get_db, get_stats, upsert
 from maildata.parser import parse_email_message
 from maildata.embeddings import index_emails_batch, vector_search
 from maildata.imap_client import IMAPSyncClient
@@ -72,14 +71,12 @@ def process_mbox_folder(mail_dir: str = "./mail", db_path: str = DB_FILE, batch_
             records.append(record)
 
             if len(records) >= batch_size:
-                df = pd.DataFrame(records)
-                con.execute("INSERT OR IGNORE INTO emails SELECT * FROM df")
+                upsert(con, "emails", records, replace=False)
                 total_imported += len(records)
                 records = []
 
         if records:
-            df = pd.DataFrame(records)
-            con.execute("INSERT OR IGNORE INTO emails SELECT * FROM df")
+            upsert(con, "emails", records, replace=False)
             total_imported += len(records)
 
         print(f"  Finished: {source_name}")
