@@ -4,7 +4,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 # Load .env file if present
-BASE_DIR = Path(__file__).resolve().parent.parent
+# MAILDATA_HOME: another folder for .env, accounts.json, databases and mail. The tests use it.
+BASE_DIR = Path(os.getenv("MAILDATA_HOME") or Path(__file__).resolve().parent.parent)
 load_dotenv(BASE_DIR / ".env")
 
 DATABASES_DIR = BASE_DIR / "databases"

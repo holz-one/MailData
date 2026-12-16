@@ -12,12 +12,16 @@
 # ]
 # ///
 
+"""Old command-line tool, kept for loading .mbox files by hand. Read mbox2db.md before using it."""
+
 import argparse
 import glob
 import mailbox
 import os
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from maildata.config import DB_FILE, FLASK_HOST, FLASK_PORT
 from maildata.db import init_db, get_db, get_stats, upsert
