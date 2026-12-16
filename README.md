@@ -29,7 +29,7 @@ MailData is a high-performance local email intelligence, conversational threadin
 - [CLI Reference Guide](#cli-reference-guide)
   - [Offline AI Agent Pipeline (`run_ai_agents.py`)](#1-offline-ai-agent-pipeline-scriptsrun_ai_agentspy)
   - [Unified CLI (`maildata`)](#2-unified-cli-maildata)
-  - [Batch Ingestion & IMAP Sync (`mbox2db.py`)](#3-batch-ingestion--imap-sync-mbox2dbpy)
+  - [Old Mailbox Loader (`scripts/mbox2db.py`)](#3-old-mailbox-loader-scriptsmbox2dbpy)
   - [PostgreSQL Migration (`mbox2postgres.py`)](#4-postgresql-migration-mbox2postgrespy)
 - [License](#license)
 
@@ -261,6 +261,7 @@ maildata database use duckdb     # go back to the local file, which is never del
 * Each further user needs MailData with `MAILDATA_DATABASE=ducklake`, `DUCKLAKE_BASE_URL` and an own `DUCKLAKE_API_KEY`.
 * All users share the same mail, tags and whitelist. There are no private mailboxes.
 * Changes made in DuckLake are not copied back to the local file.
+* If new mail can't be sent to the Warehouse, it stays safe in the local `MailBoxData/` and is sent the next time mail is fetched, or with `maildata warehouse-import`.
 * In code, get a connection from `get_db()`, and write with `upsert()` and `update_rows()` from `maildata/db.py`. DuckLake has no primary keys, `INSERT OR REPLACE`, temporary tables or transactions across calls.
 
 ---
@@ -603,27 +604,9 @@ maildata postgres --dir ./MailBoxData --dbname maildata
 
 ---
 
-### 3. Batch Ingestion & IMAP Sync (`mbox2db.py`)
+### 3. Old Mailbox Loader (`scripts/mbox2db.py`)
 
-```bash
-# Display database statistics and top mail sources
-python mbox2db.py --stats
-
-# Generate 768-dimensional vector embeddings for unindexed emails (batch of 500)
-python mbox2db.py --index-vectors 500
-
-# Trigger IMAP sync for a specific account
-python mbox2db.py --sync-account icloud
-
-# Dry-run smart archival and server cleanup
-python mbox2db.py --smart-archive icloud_newaeon_mac_com --dry-run
-
-# Execute smart archival and purge items older than 12 months
-python mbox2db.py --smart-archive icloud_newaeon_mac_com --older-than 12
-
-# Prune duplicate emails across archives
-python mbox2db.py --deduplicate
-```
+An old tool that the `maildata` command has mostly replaced. Read [scripts/mbox2db.md](scripts/mbox2db.md) before using it.
 
 ---
 

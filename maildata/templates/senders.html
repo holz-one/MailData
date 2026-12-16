@@ -131,7 +131,7 @@
                   </span>
 
                   <!-- Quick Tag Select with Dynamic + Custom Option -->
-                  <select onchange="handleTagSelect('{{ tab[:-1] }}', '{{ target_val }}', this, 'tag-badge-{{ loop.index }}', 'archive-btn-{{ loop.index }}')"
+                  <select onchange='handleTagSelect({{ tab[:-1]|tojson }}, {{ target_val|tojson }}, this, "tag-badge-{{ loop.index }}", "archive-btn-{{ loop.index }}")'
                           class="tag-select-box bg-slate-950 border border-slate-700/80 rounded px-1.5 py-0.5 text-[11px] text-slate-400 hover:text-white focus:outline-none focus:border-sky-500">
                     <option value="" disabled selected>Tag as...</option>
                     {% for cat in categories %}
@@ -156,7 +156,7 @@
               <td class="px-6 py-3.5 text-right">
                 <button id="archive-btn-{{ loop.index }}"
                         data-current-tag="{{ item.dominant_category or '' }}"
-                        onclick="openArchiveModal('{{ tab[:-1] }}', '{{ target_val }}', {{ item.total_emails }}, this.getAttribute('data-current-tag'))" 
+                        onclick='openArchiveModal({{ tab[:-1]|tojson }}, {{ target_val|tojson }}, {{ item.total_emails }}, this.getAttribute("data-current-tag"))' 
                         class="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-slate-800 hover:bg-sky-600 hover:text-white text-xs font-medium text-slate-300 border border-slate-700 hover:border-transparent transition">
                   <i class="fa-solid fa-box-archive text-[10px]"></i>
                   <span>Archive to Mbox</span>
@@ -212,13 +212,13 @@
     <!-- State 1: Configuration Form -->
     <div id="modal-config-state" class="space-y-3 text-xs text-slate-300">
       <p>
-        You are about to export and archive all emails matching:
+        Archive all emails on your mail servers from exactly:
       </p>
       <div class="bg-slate-950 border border-slate-800 p-3 rounded-lg font-mono text-sm text-sky-300 break-all" id="modal-target-display">
         target@example.com
       </div>
       <p class="text-slate-400">
-        Total matching emails: <strong class="text-white" id="modal-count-display">0</strong>.
+        Emails already in MailData: <strong class="text-white" id="modal-count-display">0</strong>.
       </p>
 
       <div>
@@ -237,16 +237,16 @@
           <input type="checkbox" id="modal-delete-server" checked class="rounded bg-slate-900 border-slate-700 text-sky-600 focus:ring-0">
           <span class="text-slate-200 font-medium flex items-center gap-1.5">
             <i class="fa-solid fa-cloud-arrow-down text-sky-400 text-xs"></i>
-            <span>Remove from mail server if present</span>
+            <span>Remove from mail server once saved</span>
           </span>
         </label>
         <p class="text-[10px] text-slate-500 mt-1 pl-1">
-          Connects to configured IMAP accounts and purges matching messages to free up server quota.
+          Each message is removed only after a complete copy is confirmed in MailData.
         </p>
       </div>
 
       <p class="text-[11px] text-slate-400 italic">
-        A datestamped .mbox will be saved to <code class="text-slate-300">mail/archives/senders/</code> and entry removed from pending view.
+        New messages are saved to <code class="text-slate-300">MailBoxData/</code> with the category above. Emails already in MailData keep theirs.
       </p>
 
       <div class="flex items-center justify-end space-x-3 pt-3 border-t border-slate-800">
@@ -498,7 +498,8 @@ function pollModalJob(jobId) {
         
         const resultBox = document.getElementById('modal-job-result');
         resultBox.classList.remove('hidden');
-        resultBox.innerHTML = `<strong>Success:</strong> ${job.result ? job.result.message : 'Emails successfully archived.'}`;
+        const ok = !job.result || job.result.success !== false;
+        resultBox.textContent = `${ok ? 'Done' : 'Not archived'}: ${job.result ? job.result.message : 'Emails archived.'}`;
 
         document.getElementById('modal-background-btn').classList.add('hidden');
         document.getElementById('modal-done-btn').classList.remove('hidden');
@@ -512,7 +513,7 @@ function pollModalJob(jobId) {
         const resultBox = document.getElementById('modal-job-result');
         resultBox.classList.remove('hidden');
         resultBox.className = "p-3 rounded-lg bg-rose-950/40 border border-rose-500/30 text-rose-200 text-xs";
-        resultBox.innerHTML = `<strong>Error:</strong> ${job.error || job.current_step}`;
+        resultBox.textContent = `Error: ${job.error || job.current_step}`;
 
         const bgBtn = document.getElementById('modal-background-btn');
         bgBtn.textContent = "Close";

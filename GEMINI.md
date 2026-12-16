@@ -51,7 +51,7 @@ python -m build && python -m twine check dist/*
 MailData/
 ├── app.py / run_web.py          # Flask entrypoints (host/port from .env via config.py)
 ├── ducklake_client.py           # Zero-dependency stdlib REST SDK for remote DuckLake/Warehouse
-├── mbox2db.py / mbox2postgres.py# CLI ingestion & PostgreSQL migration utilities
+├── mbox2postgres.py             # PostgreSQL migration utility
 ├── maildata/
 │   ├── __init__.py              # create_app(): init_db() + 5 Flask Blueprints
 │   ├── cli.py                   # `maildata` unified CLI (web, stats, ai-rescan, postgres, archive, oauth)
@@ -69,7 +69,7 @@ MailData/
 │   ├── agents/                  # BaseAgent, AgentOrchestrator, ThreatHunting/Categorization/ThreadInsights/Archival
 │   ├── routes/                  # Flask Blueprints: main, search, accounts, server_browser, lakehouse
 │   └── templates/               # Tailwind Jinja2 views extending base.html
-├── scripts/                     # Batch maintenance & run_ai_agents.py
+├── scripts/                     # Batch maintenance, run_ai_agents.py & the old mbox2db.py (see mbox2db.md)
 └── tests/                       # pytest suites (test_ducklake_integration.py, test_server_browser_archive.py)
 ```
 

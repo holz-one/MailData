@@ -369,6 +369,10 @@ def migrate_single_mbox_source(
     finally:
         con_write.close()
 
+    from maildata.warehouse_import import share_new_mail
+
+    shared = share_new_mail([u["new_source"] for u in processed_updates])
+
     # 7. Remove old monolithic mbox file
     if remove_old_file:
         if progress_callback:
@@ -383,7 +387,7 @@ def migrate_single_mbox_source(
         "migrated_count": len(processed_updates),
         "source": mbox_source,
         "removed_file": str(target_file) if remove_old_file else None,
-        "message": f"Successfully migrated {len(processed_updates)} emails into MailBoxData/ and removed {target_file.name}."
+        "message": f"Successfully migrated {len(processed_updates)} emails into MailBoxData/ and removed {target_file.name}.{shared}"
     }
 
 

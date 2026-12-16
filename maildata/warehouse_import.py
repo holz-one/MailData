@@ -152,6 +152,7 @@ class Manifest:
             """
             CREATE TABLE IF NOT EXISTS content (path TEXT PRIMARY KEY, size INT, mtime INT, sha TEXT);
             CREATE TABLE IF NOT EXISTS imported (target TEXT, path TEXT, size INT, mtime INT, PRIMARY KEY (target, path));
+            CREATE TABLE IF NOT EXISTS unsent (target TEXT, path TEXT, PRIMARY KEY (target, path));
             """
         )
 
@@ -188,6 +189,19 @@ class Manifest:
 
     def mark_imported(self, path: str, stamp: Tuple[int, int]):
         self.db.execute("INSERT OR REPLACE INTO imported VALUES (?, ?, ?, ?)", (self.target, path, *stamp))
+
+    def add_unsent(self, paths: List[str]):
+        self.db.executemany("INSERT OR IGNORE INTO unsent VALUES (?, ?)", [(self.target, p) for p in paths])
+        self.db.commit()
+
+    def unsent(self) -> List[str]:
+        """Mail that still has to be sent, after forgetting what was sent or no longer exists here."""
+        rows = self.db.execute("SELECT path FROM unsent WHERE target = ? ORDER BY path", (self.target,)).fetchall()
+        waiting = [p for (p,) in rows if (BASE_DIR / p).is_file() and not self.is_imported(p)]
+        done = {p for (p,) in rows} - set(waiting)
+        self.db.executemany("DELETE FROM unsent WHERE target = ? AND path = ?", [(self.target, p) for p in done])
+        self.db.commit()
+        return waiting
 
 
 def split_duplicates(paths: List[str], manifest: Manifest, progress: Progress = None) -> Tuple[List[str], List[str]]:
@@ -331,19 +345,31 @@ def import_files(
     return {"status": "success" if not errors else "partial", **totals, "errors": errors}
 
 
-def share_new_mail(paths: List[str]) -> None:
+def share_new_mail(paths: List[str]) -> str:
     """
     With a shared database, sends mail that was just stored here to the Warehouse, so other users can open it.
-    A failure is only logged: the mail is safe locally, and the next `maildata warehouse-import` sends it.
+
+    Never raises: the mail is safe locally. What could not be sent is remembered and tried again
+    the next time mail is fetched. Returns a sentence for the result shown to the user, or "".
     """
     if DATABASE != "ducklake" or not paths:
-        return
+        return ""
     try:
-        problems = import_files(paths)["errors"]
+        with Manifest() as manifest:
+            manifest.add_unsent(paths)
+            problem = ""
+            try:
+                errors = import_files(manifest.unsent(), manifest=manifest)["errors"]
+                problem = next(iter(errors.values()), "")
+            except Exception as exc:
+                problem = str(exc)
+            waiting = manifest.unsent()
     except Exception as exc:
-        problems = {"import stopped": str(exc)}
-    if problems:
-        logger.warning("New mail not sent to the Warehouse yet: %s", problems)
+        problem, waiting = str(exc), paths
+    if waiting:
+        logger.warning("%d message(s) not sent to the Warehouse yet: %s", len(waiting), problem)
+        return f" {len(waiting)} message(s) are not in the Warehouse yet and will be sent next time: {problem}"
+    return " Sent to the Warehouse."
 
 
 def _delete_local(path: str):
