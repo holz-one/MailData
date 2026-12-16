@@ -1,8 +1,38 @@
+from types import SimpleNamespace
+
+import duckdb
 import pytest
 from maildata.agents.thread_insights import ThreadInsightsAgent
 from maildata.agents.orchestrator import AgentOrchestrator
-from maildata.ducklake_service import get_ducklake_status, query_lakehouse, get_lakehouse_emails
+from maildata.ducklake_service import get_ducklake_status, get_lakehouse_emails, sanitize_category_table
 from maildata import create_app
+
+
+class FakeDuckLake:
+    def __init__(self):
+        self.queries = []
+        self.tables = [
+            {"table_name": n, "tier": "silver", "schema": [{"name": c}]}
+            for n, c in (("work", "mbox_source"), ("marketing_sales", "mbox_source"), ("notes", "text"))
+        ]
+
+    def get_status(self):
+        return {"status": "online"}
+
+    def get_project_details(self, project_id=None, files_limit=None):
+        files = ["default/maildata/me@example.com/2024/01/02/m.mbox", "maildata/MailBoxData/old.mbox"]
+        return {"project": {"tables": self.tables, "raw_files": [{"relative_path": f} for f in files], "stats": {}}}
+
+    def query(self, sql):
+        self.queries.append(sql)
+        return SimpleNamespace(status="success", rows=[], columns=[])
+
+
+@pytest.fixture(autouse=True)
+def ducklake(monkeypatch):
+    fake = FakeDuckLake()
+    monkeypatch.setattr("maildata.ducklake_service.get_ducklake_client", lambda timeout=45: fake)
+    return fake
 
 
 def test_orchestrator_default_agents():
@@ -55,42 +85,28 @@ def test_flask_lakehouse_routes():
         assert resp_emails.status_code == 200
 
 
-def test_ducklake_live_connectivity():
-    """Verify DuckLake service connection to Orange Pi RV2."""
-    status = get_ducklake_status()
-    assert "online" in status
-    if status["online"]:
-        assert status["base_url"] == "http://192.168.18.15:5000"
-        assert status["project"] == "maildata"
-        assert status["duckdb_version"] != "unknown"
-
-
-def test_warehouse_identical_folder_layout():
-    """Verify that Warehouse raw files preserve the exact hierarchical path layout."""
-    status = get_ducklake_status()
-    if not status.get("online"):
-        pytest.skip("DuckLake server at 192.168.18.15 is offline")
-    from maildata.ducklake_service import read_warehouse_raw_file
-    sample_path = "MailBoxData/newaeon_AT_mac_com/2012/09/06/msg_111721_713cb5f1bc.mbox"
-    res = read_warehouse_raw_file(sample_path, preview=True, max_lines=5)
-    assert res.get("status") == "success"
-    assert "maildata/" + sample_path in res.get("relative_path", "")
-    assert res.get("lines_returned", 0) > 0
-
-
-def test_ducklake_category_tables():
-    """Verify that tables created in DuckLake are partitioned by category, not maildata_emails."""
-    from maildata.ducklake_service import sanitize_category_table, get_lakehouse_emails
+def test_category_table_names():
     assert sanitize_category_table("Marketing & Sales") == "marketing_sales"
     assert sanitize_category_table("Work") == "work"
     assert sanitize_category_table(None) == "unclassified"
 
-    status = get_ducklake_status()
-    if not status.get("online"):
-        pytest.skip("DuckLake server at 192.168.18.15 is offline")
 
-    # Query marketing_sales category table
-    mkt_res = get_lakehouse_emails(limit=5, category="marketing_sales")
-    assert mkt_res["total"] > 0
-    for em in mkt_res["emails"]:
-        assert em["category"] == "marketing_sales"
+def test_queries_use_silver_tables(ducklake):
+    """Every category table is read by its DuckLake v2 name, and other project tables are left out."""
+    get_lakehouse_emails(limit=5)
+    get_lakehouse_emails(limit=5, category="Work")
+    every, work = ducklake.queries[0], ducklake.queries[2]
+    assert 'silver."maildata"."work"' in every and 'silver."maildata"."marketing_sales"' in every
+    assert "UNION ALL BY NAME" in every and "notes" not in every
+    assert 'FROM silver."maildata"."work"' in work and "UNION" not in work
+
+
+def test_queries_before_anything_is_archived(ducklake):
+    ducklake.tables = []
+    get_lakehouse_emails(limit=5)
+    duckdb.sql(ducklake.queries[1])  # valid SQL even with no tables
+
+
+def test_status_shows_paths_inside_the_project(ducklake):
+    paths = [f["source_path"] for f in get_ducklake_status()["raw_files"]]
+    assert paths == ["me@example.com/2024/01/02/m.mbox", "MailBoxData/old.mbox"]

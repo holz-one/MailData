@@ -452,16 +452,15 @@
           <span>DuckLake Warehouse File Repository</span>
         </h2>
         <p class="text-xs text-slate-400 mt-0.5">
-          Exact byte-for-byte archived <code class="font-mono text-emerald-300">.mbox</code> files stored under <code class="font-mono text-emerald-300">/srv/Warehouse/maildata/</code>.
+          Exact byte-for-byte archived <code class="font-mono text-emerald-300">.mbox</code> files stored as <code class="font-mono text-emerald-300">email/year/month/day/file.mbox</code>, with attachments in a folder named after each file.
+          {% if status.raw_files_count > status.raw_files|length %}Showing the first {{ status.raw_files|length }} of {{ "{:,}".format(status.raw_files_count) }}.{% endif %}
         </p>
       </div>
       <div class="flex items-center gap-2">
-        {% if flat_warehouse_count > 0 %}
-        <button onclick="migrateWarehouseLayout()" id="btn-migrate-warehouse"
-                class="px-3 py-1.5 rounded-lg text-xs bg-amber-600/20 hover:bg-amber-600/40 text-amber-300 border border-amber-500/40 transition flex items-center gap-1.5">
-          <i class="fa-solid fa-folder-tree text-[11px]"></i> Fix {{ flat_warehouse_count }} Flat Path(s)
+        <button onclick="importMailboxes()" id="btn-import-mailboxes"
+                class="px-3 py-1.5 rounded-lg text-xs bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/40 transition flex items-center gap-1.5">
+          <i class="fa-solid fa-upload text-[11px]"></i> Import mailboxes
         </button>
-        {% endif %}
         <button onclick="window.location.reload()" class="px-3 py-1.5 rounded-lg text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 transition flex items-center gap-1.5">
           <i class="fa-solid fa-arrows-rotate text-[11px]"></i> Refresh
         </button>
@@ -530,7 +529,7 @@
             <span>DuckDB Analytical Query Engine</span>
           </h2>
           <p class="text-xs text-slate-400 mt-0.5">
-            Execute vectorized SQL queries against DuckLake category tables (e.g. <code class="font-mono text-cyan-300">maildata_marketing_sales</code>, <code class="font-mono text-cyan-300">maildata_work</code>, or across all categories via <code class="font-mono text-cyan-300">read_parquet('/srv/DuckLake/maildata/*.parquet')</code>).
+            Execute vectorized SQL queries against DuckLake category tables (e.g. <code class="font-mono text-cyan-300">silver.{{ status.project }}.marketing_sales</code>). The sample queries combine all of them.
           </p>
         </div>
 
@@ -549,7 +548,7 @@
       <div class="relative">
         <textarea id="sql-query-input" rows="4" 
                   class="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-xs font-mono text-cyan-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500 shadow-inner"
-                  placeholder="SELECT category, COUNT(*) as count FROM read_parquet('/srv/DuckLake/maildata/*.parquet') GROUP BY category ORDER BY count DESC LIMIT 20">SELECT category, COUNT(*) as count FROM read_parquet('/srv/DuckLake/maildata/*.parquet') GROUP BY category ORDER BY count DESC LIMIT 20</textarea>
+                  placeholder="SELECT ...">SELECT category, COUNT(*) as count FROM {{ status.emails_sql }} GROUP BY category ORDER BY count DESC LIMIT 20</textarea>
       </div>
 
       <div class="flex items-center justify-between">
@@ -905,17 +904,18 @@ async function executeLakehouseQuery() {
 }
 
 function loadSampleQuery(preset) {
+  const emails = {{ status.emails_sql|tojson }};
   const input = document.getElementById('sql-query-input');
   if (preset === 'categories') {
-    input.value = "SELECT category, COUNT(*) as count FROM read_parquet('/srv/DuckLake/maildata/*.parquet') GROUP BY category ORDER BY count DESC";
+    input.value = `SELECT category, COUNT(*) as count FROM ${emails} GROUP BY category ORDER BY count DESC`;
   } else if (preset === 'marketing') {
-    input.value = "SELECT date, sender, subject FROM maildata_marketing_sales ORDER BY date DESC LIMIT 25";
+    input.value = `SELECT date, sender, subject FROM silver.{{ status.project }}.marketing_sales ORDER BY date DESC LIMIT 25`;
   } else if (preset === 'months') {
-    input.value = "SELECT date[:7] as month, COUNT(*) as email_count FROM read_parquet('/srv/DuckLake/maildata/*.parquet') GROUP BY month ORDER BY month DESC";
+    input.value = `SELECT date[:7] as month, COUNT(*) as email_count FROM ${emails} GROUP BY month ORDER BY month DESC`;
   } else if (preset === 'senders') {
-    input.value = "SELECT sender, COUNT(*) as sent_count FROM read_parquet('/srv/DuckLake/maildata/*.parquet') GROUP BY sender ORDER BY sent_count DESC LIMIT 20";
+    input.value = `SELECT sender, COUNT(*) as sent_count FROM ${emails} GROUP BY sender ORDER BY sent_count DESC LIMIT 20`;
   } else if (preset === 'threats') {
-    input.value = "SELECT date, sender, subject, scam_type FROM read_parquet('/srv/DuckLake/maildata/*.parquet') WHERE is_suspicious = 1 ORDER BY date DESC LIMIT 25";
+    input.value = `SELECT date, sender, subject, scam_type FROM ${emails} WHERE is_suspicious = 1 ORDER BY date DESC LIMIT 25`;
   }
 }
 
@@ -938,24 +938,20 @@ function exportQueryToCsv() {
   URL.revokeObjectURL(url);
 }
 
-// Migrate flat Warehouse file layout to nested folders
-async function migrateWarehouseLayout() {
-  if (!confirm("This will reorganize all legacy flat-named Warehouse files (MailBoxData__...) into the identical nested folder structure (MailBoxData/.../...). Continue?")) return;
-  const btn = document.getElementById('btn-migrate-warehouse');
-  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Migrating...'; }
+// Import every local mailbox, with its attachments, into the Warehouse
+async function importMailboxes() {
+  if (!confirm("Import all local mailboxes and their attachments into the DuckLake Warehouse? Local files are kept, and files imported earlier are skipped.")) return;
+  const btn = document.getElementById('btn-import-mailboxes');
+  btn.disabled = true;
   try {
-    const res = await fetch("{{ url_for('lakehouse.api_warehouse_migrate') }}", { method: "POST" });
+    const res = await fetch("{{ url_for('lakehouse.api_warehouse_import') }}", { method: "POST" });
     const data = await res.json();
-    if (data.success) {
-      alert("Warehouse layout migration job started!\n" + data.message + "\nTrack progress in the Jobs drawer.");
-      if (typeof toggleJobDrawer === 'function') toggleJobDrawer();
-    } else {
-      alert("Migration failed: " + (data.error || "Unknown error"));
-    }
+    if (!data.success) throw new Error(data.error || "Unknown error");
+    if (typeof toggleJobDrawer === 'function') toggleJobDrawer();
   } catch (err) {
-    alert("Network error: " + err.message);
+    alert("Import could not be started: " + err.message);
   } finally {
-    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-folder-tree text-[11px]"></i> Fix Flat Paths'; }
+    btn.disabled = false;
   }
 }
 </script>

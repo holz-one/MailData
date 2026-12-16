@@ -18,11 +18,11 @@ from maildata.ducklake_service import (
     archive_emails_to_ducklake,
     read_warehouse_raw_file,
     delete_warehouse_raw_file,
-    migrate_flat_warehouse_files,
 )
 from maildata.db import get_db, get_all_distinct_categories
 from maildata.job_queue import job_queue
 from maildata.config import get_ducklake_client
+from maildata.warehouse_import import import_mailboxes
 
 logger = logging.getLogger("maildata.routes.lakehouse")
 
@@ -100,13 +100,6 @@ def lakehouse_page():
     except Exception:
         all_categories = []
 
-    # 4. Count legacy flat-named warehouse files needing migration
-    flat_warehouse_count = 0
-    for rf in status_info.get("raw_files", []):
-        sp = rf.get("source_path") or rf.get("file_name") or ""
-        if "__" in sp and "/" not in sp:
-            flat_warehouse_count += 1
-
     return render_template(
         "lakehouse.html",
         status=status_info,
@@ -120,7 +113,6 @@ def lakehouse_page():
         local_stats=local_stats,
         all_sources=all_sources,
         all_categories=all_categories,
-        flat_warehouse_count=flat_warehouse_count,
     )
 
 
@@ -249,25 +241,18 @@ def api_warehouse_delete(filename=None):
     return jsonify(res)
 
 
-@lakehouse_bp.route("/api/warehouse/migrate", methods=["POST"])
-def api_warehouse_migrate():
+@lakehouse_bp.route("/api/warehouse/import", methods=["POST"])
+def api_warehouse_import():
     """
-    Queues a background job to reorganize legacy flat Warehouse files (MailBoxData__...)
-    into the identical nested folder structure (MailBoxData/.../...).
+    Queues an import of all local mailboxes, with extracted attachments, into the Warehouse.
+    Local files are kept, and files imported earlier are skipped.
     """
-    def run_migrate_job(progress_callback=None):
-        return migrate_flat_warehouse_files(workers=2, progress_callback=progress_callback)
-
     job_id = job_queue.enqueue(
-        name="Migrate Warehouse Folder Layout",
-        func=run_migrate_job,
-        job_type="lakehouse_migrate",
+        name="Import mailboxes into the Warehouse",
+        func=lambda progress_callback=None: import_mailboxes(progress=progress_callback),
+        job_type="lakehouse_import",
     )
-    return jsonify({
-        "success": True,
-        "job_id": job_id,
-        "message": "Warehouse layout migration queued.",
-    })
+    return jsonify({"success": True, "job_id": job_id, "message": "Mailbox import queued."})
 
 
 @lakehouse_bp.route("/api/flush", methods=["POST"])

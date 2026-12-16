@@ -5,18 +5,22 @@ Handles moving and archiving emails and raw .mbox files from local storage (Duck
 into the remote DuckLake analytical lakehouse and warehouse storage (Orange Pi RV2).
 """
 
-import os
 import re
-import shutil
 import logging
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone, timedelta
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional
 
-from maildata.config import get_ducklake_client, BASE_DIR, DUCKLAKE_BASE_URL, DUCKLAKE_PROJECT
+from maildata.config import get_ducklake_client, DUCKLAKE_BASE_URL, DUCKLAKE_PROJECT
 from maildata.db import get_db
+from maildata.warehouse_import import WarehouseImportError, import_files, warehouse_path
 
 logger = logging.getLogger("maildata.ducklake_service")
+
+RAW_FILES_SHOWN = 500  # the Warehouse can hold many thousands
+EMAIL_COLUMNS = (
+    "id", "date", "sender", "recipient", "subject", "category", "thread_id",
+    "mbox_source", "is_suspicious", "archived_at", "clean_body", "scam_type",
+)
 
 
 def sanitize_category_table(category: Optional[str]) -> str:
@@ -29,6 +33,27 @@ def sanitize_category_table(category: Optional[str]) -> str:
         return "unclassified"
     clean = re.sub(r"[^a-z0-9_]+", "_", cat).strip("_")
     return clean or "unclassified"
+
+
+def _project_relative(path: str) -> str:
+    """Path inside the project: files are stored in default/<project>/, and older ones in <project>/."""
+    return re.sub(rf"^(default/)?{re.escape(DUCKLAKE_PROJECT)}/", "", path.lstrip("/"))
+
+
+def emails_source(tables: List[Dict[str, Any]]) -> str:
+    """SQL for a subquery over every category table, or over an empty one when there are none yet."""
+    names = sorted(
+        t["table_name"] for t in tables
+        if t.get("tier", "silver") == "silver" and "mbox_source" in {c.get("name") for c in t.get("schema") or []}
+    )
+    if not names:
+        columns = ", ".join(f"NULL::VARCHAR AS {c}" for c in EMAIL_COLUMNS)
+        return f"(SELECT {columns} WHERE false)"
+    return "(" + " UNION ALL BY NAME ".join(f"SELECT * FROM {_table(n)}" for n in names) + ")"
+
+
+def _table(name: str) -> str:
+    return f'silver."{DUCKLAKE_PROJECT}"."{name}"'
 
 
 def get_ducklake_status() -> Dict[str, Any]:
@@ -49,50 +74,21 @@ def get_ducklake_status() -> Dict[str, Any]:
             "total_bytes": 0,
             "tables": [],
             "raw_files": [],
+            "emails_sql": emails_source([]),
         }
 
-    proj_resp = client.get_project_details()
-    proj_data = proj_resp.get("project", {})
+    proj_resp = client.get_project_details(files_limit=RAW_FILES_SHOWN)
+    proj_data = proj_resp.get("project") or {}
     stats = proj_data.get("stats", {})
     storage = status_resp.get("storage", {})
 
-    raw_files = proj_data.get("raw_files", [])
-    if raw_files:
-        normalized_files = []
-        prefix_rel = f"{DUCKLAKE_PROJECT}/"
-        prefix_abs = f"/srv/Warehouse/{DUCKLAKE_PROJECT}/"
-        for rf in raw_files:
-            item = dict(rf)
-            rel = item.get("relative_path") or ""
-            fpath = item.get("file_path") or ""
-            if rel.startswith(prefix_rel):
-                src = rel[len(prefix_rel):]
-            elif fpath.startswith(prefix_abs):
-                src = fpath[len(prefix_abs):]
-            else:
-                src = item.get("source_path") or item.get("name") or item.get("file_name") or ""
-            src = os.path.normpath(src).replace("\\", "/").lstrip("/")
-            item["source_path"] = src
-            item.setdefault("format", item.get("file_format") or "mbox")
-            item.setdefault("updated_at", item.get("last_scanned") or "")
-            normalized_files.append(item)
-        raw_files = normalized_files
-    else:
-        try:
-            src_res = client.query(f"SELECT DISTINCT mbox_source FROM read_parquet('/srv/DuckLake/{DUCKLAKE_PROJECT}/*.parquet') WHERE mbox_source IS NOT NULL AND mbox_source != ''")
-            if src_res.status == "success" and src_res.rows:
-                raw_files = []
-                for r in src_res.rows:
-                    src = os.path.normpath(r[0]).replace("\\", "/").lstrip("/")
-                    raw_files.append({
-                        "file_name": os.path.basename(src),
-                        "name": src,
-                        "source_path": src,
-                        "format": "mbox",
-                        "relative_path": f"{DUCKLAKE_PROJECT}/{src}",
-                    })
-        except Exception:
-            pass
+    raw_files = []
+    for rf in proj_data.get("raw_files") or []:
+        item = dict(rf)
+        item["source_path"] = _project_relative(item.get("relative_path") or item.get("file_name") or "")
+        item.setdefault("format", item.get("file_format") or "mbox")
+        item.setdefault("updated_at", item.get("last_scanned") or "")
+        raw_files.append(item)
 
     raw_files_count = stats.get("raw_files_count", 0) or len(raw_files)
 
@@ -109,6 +105,7 @@ def get_ducklake_status() -> Dict[str, Any]:
         "total_bytes": stats.get("total_bytes", 0),
         "tables": proj_data.get("tables", []),
         "raw_files": raw_files,
+        "emails_sql": emails_source(proj_data.get("tables") or []),
     }
 
 
@@ -129,6 +126,11 @@ def query_lakehouse(sql_query: str) -> Dict[str, Any]:
     }
 
 
+def _all_emails(client) -> str:
+    details = client.get_project_details(files_limit=0)
+    return emails_source((details.get("project") or {}).get("tables") or [])
+
+
 def get_lakehouse_emails(
     limit: int = 50,
     offset: int = 0,
@@ -137,17 +139,15 @@ def get_lakehouse_emails(
 ) -> Dict[str, Any]:
     """
     Queries archived emails from DuckLake category tables.
-    If category is specified, queries the dedicated maildata_<category> table.
-    Otherwise queries across all category Parquet files in the project partition.
+    If category is specified, queries that category's table; otherwise all of them.
     """
     client = get_ducklake_client(timeout=30)
     where_clauses = []
 
     if category and category.strip():
-        cat_tbl = sanitize_category_table(category)
-        table_source = f"maildata_{cat_tbl}"
+        table_source = _table(sanitize_category_table(category))
     else:
-        table_source = f"read_parquet('/srv/DuckLake/{DUCKLAKE_PROJECT}/*.parquet')"
+        table_source = _all_emails(client)
 
     if search and search.strip():
         safe_s = search.replace("'", "''")
@@ -200,11 +200,11 @@ def get_lakehouse_emails(
 
 def get_lakehouse_email_detail(email_id: str) -> Optional[Dict[str, Any]]:
     """
-    Retrieves full archived email metadata from DuckLake category parquet files.
+    Retrieves full archived email metadata from the DuckLake category tables.
     """
     client = get_ducklake_client(timeout=15)
     safe_id = email_id.replace("'", "''")
-    res = client.query(f"SELECT * FROM read_parquet('/srv/DuckLake/{DUCKLAKE_PROJECT}/*.parquet') WHERE id = '{safe_id}' LIMIT 1")
+    res = client.query(f"SELECT * FROM {_all_emails(client)} WHERE id = '{safe_id}' LIMIT 1")
     if res.status != "success" or not res.rows:
         return None
     d = dict(zip(res.columns, res.rows[0]))
@@ -218,6 +218,11 @@ def read_warehouse_raw_file(remote_filename: str, preview: bool = True, max_line
     """
     client = get_ducklake_client(timeout=20)
     res = client.read_warehouse_file(remote_filename, preview=preview, max_lines=max_lines)
+    imported_as = warehouse_path(remote_filename)
+    if res.get("status") != "success" and imported_as:
+        # A local MailBoxData/... name, as stored in mbox_source
+        remote_filename = imported_as
+        res = client.read_warehouse_file(remote_filename, preview=preview, max_lines=max_lines)
     if preview and res.get("status") == "success" and res.get("is_binary"):
         # Fetch raw bytes and parse text lines for RFC 822 / mbox preview
         raw_res = client.read_warehouse_file(remote_filename, preview=False)
@@ -259,7 +264,7 @@ def archive_emails_to_ducklake(
         category: Filter by specific category.
         mbox_path: Specific mbox source prefix or file path.
         upload_raw_mbox: If True, uploads raw .mbox file(s) into DuckLake Warehouse partition.
-        move_and_delete_local: If True, deletes local .mbox files after successful upload to DuckLake.
+        move_and_delete_local: If True, deletes each local .mbox file once the server has confirmed its content.
         delete_from_local_db: If True, deletes archived records from local DuckDB; otherwise sets is_archived = TRUE.
         batch_size: Number of records per DuckLake REST append batch.
         progress_callback: Optional (current, total, message) callback for tracking.
@@ -385,6 +390,7 @@ def archive_emails_to_ducklake(
     # 2. Upload raw .mbox files to DuckLake Warehouse partition if requested
     uploaded_files_count = 0
     deleted_files_count = 0
+    file_errors: Dict[str, str] = {}
     if upload_raw_mbox and unique_mbox_sources:
         total_sources = len(unique_mbox_sources)
         if progress_callback:
@@ -394,42 +400,18 @@ def archive_emails_to_ducklake(
                 f"Uploading {total_sources} raw .mbox files to DuckLake Warehouse...",
             )
 
-        for s_idx, mbox_rel_path in enumerate(unique_mbox_sources, 1):
-            local_full_path = os.path.abspath(mbox_rel_path)
-            if not os.path.isfile(local_full_path):
-                continue
-
-            # Preserve identical original directory and file layout in DuckLake Warehouse
-            try:
-                rel_from_base = os.path.relpath(local_full_path, str(BASE_DIR))
-                if not rel_from_base.startswith(".."):
-                    remote_filename = rel_from_base.replace("\\", "/").lstrip("/")
-                else:
-                    remote_filename = os.path.normpath(mbox_rel_path).replace("\\", "/").lstrip("/")
-            except ValueError:
-                remote_filename = os.path.normpath(mbox_rel_path).replace("\\", "/").lstrip("/")
-
-            upload_res = client.upload_warehouse_file(remote_filename, local_full_path)
-            if upload_res.get("status") == "success":
-                uploaded_files_count += 1
-                # If move_and_delete_local is requested, remove the local file
-                if move_and_delete_local:
-                    try:
-                        os.remove(local_full_path)
-                        deleted_files_count += 1
-                        # Cleanup empty directory if empty
-                        parent_dir = os.path.dirname(local_full_path)
-                        if os.path.isdir(parent_dir) and not os.listdir(parent_dir):
-                            os.removedirs(parent_dir)
-                    except Exception as del_err:
-                        logger.warning("Failed to remove local file %s: %s", local_full_path, del_err)
-
-            if progress_callback and (s_idx % 5 == 0 or s_idx == total_sources):
-                progress_callback(
-                    archived_count,
-                    total_emails,
-                    f"Uploaded {uploaded_files_count}/{total_sources} mbox files to Warehouse...",
-                )
+        try:
+            imported = import_files(
+                sorted(unique_mbox_sources),
+                delete_local=move_and_delete_local,
+                progress=lambda done, total, msg: progress_callback and progress_callback(archived_count, total_emails, msg),
+            )
+            uploaded_files_count = imported["mailboxes"] + imported["skipped"]
+            deleted_files_count = imported["deleted_local"]
+            file_errors = imported["errors"]
+        except WarehouseImportError as exc:
+            # The rows above are already stored, so finish here rather than have a retry store them twice
+            file_errors = {"import stopped": str(exc)}
 
     # 3. Update local DuckDB
     con_write = get_db(read_only=False)
@@ -450,6 +432,9 @@ def archive_emails_to_ducklake(
         con_write.close()
 
     summary_msg = f"Successfully moved {archived_count} email(s) and {uploaded_files_count} raw file(s) to DuckLake."
+    if file_errors:
+        logger.error("Mailbox files not imported: %s", file_errors)
+        summary_msg += f" {len(file_errors)} mailbox file(s) had problems: see the log."
     if progress_callback:
         progress_callback(total_emails, total_emails, summary_msg)
 
@@ -458,116 +443,6 @@ def archive_emails_to_ducklake(
         "archived_count": archived_count,
         "uploaded_files_count": uploaded_files_count,
         "deleted_local_files_count": deleted_files_count,
+        "file_errors": file_errors,
         "message": summary_msg,
-    }
-
-
-def migrate_flat_warehouse_files(
-    workers: int = 2,
-    progress_callback: Optional[Callable[[int, int, str], None]] = None,
-) -> Dict[str, Any]:
-    """
-    Migrates legacy flat Warehouse files (e.g. 'MailBoxData__acct__2017__09__10__msg.mbox')
-    into the identical nested folder structure ('MailBoxData/acct/2017/09/10/msg.mbox').
-    Verifies successful upload and byte count before removing each legacy flat file.
-    """
-    client = get_ducklake_client(timeout=120)
-    proj_resp = client.get_project_details()
-    raw_files = proj_resp.get("project", {}).get("raw_files", [])
-
-    prefix_rel = f"{DUCKLAKE_PROJECT}/"
-    nested_sizes: Dict[str, int] = {}
-    flat_items: List[Tuple[str, int]] = []
-
-    for rf in raw_files:
-        rel = rf.get("relative_path") or ""
-        src = rel[len(prefix_rel):] if rel.startswith(prefix_rel) else (rf.get("file_name") or "")
-        src = os.path.normpath(src).replace("\\", "/").lstrip("/")
-        size = int(rf.get("file_size_bytes") or 0)
-        if "/" not in src and "__" in src:
-            flat_items.append((src, size))
-        else:
-            nested_sizes[src] = size
-
-    total_flat = len(flat_items)
-    if total_flat == 0:
-        msg = "All DuckLake Warehouse files already match the nested folder structure."
-        if progress_callback:
-            progress_callback(0, 0, msg)
-        return {
-            "status": "success",
-            "total_flat": 0,
-            "migrated_count": 0,
-            "failed_count": 0,
-            "errors": [],
-            "message": msg,
-        }
-
-    def _migrate_one(item: Tuple[str, int]) -> Tuple[bool, str, Optional[str]]:
-        flat_name, expected_size = item
-        nested_path = flat_name.replace("__", "/")
-        worker_client = get_ducklake_client(timeout=180)
-        try:
-            # If exact nested file already exists with same size, just remove the flat duplicate
-            if expected_size > 0 and nested_sizes.get(nested_path) == expected_size:
-                del_res = worker_client.delete_warehouse_file(flat_name)
-                if del_res.get("status") == "success":
-                    return True, nested_path, None
-                return False, flat_name, f"Delete duplicate failed: {del_res.get('error', del_res)}"
-
-            read_res = worker_client.read_warehouse_file(flat_name, preview=False)
-            raw_bytes = read_res.get("raw_content")
-            if read_res.get("status") != "success" or not isinstance(raw_bytes, (bytes, bytearray)):
-                # Fallback to local file if exact copy exists
-                local_candidate = os.path.join(str(BASE_DIR), nested_path)
-                if os.path.isfile(local_candidate):
-                    with open(local_candidate, "rb") as f:
-                        raw_bytes = f.read()
-                else:
-                    return False, flat_name, f"Read failed: {read_res.get('error', 'missing bytes')}"
-
-            if expected_size > 0 and len(raw_bytes) != expected_size:
-                return False, flat_name, f"Size mismatch: got {len(raw_bytes)}, expected {expected_size}"
-
-            up_res = worker_client.upload_warehouse_file(nested_path, raw_bytes)
-            if up_res.get("status") != "success":
-                return False, flat_name, f"Upload failed: {up_res.get('error', up_res)}"
-
-            written_size = int(up_res.get("file_size_bytes") or up_res.get("bytes_written") or 0)
-            if len(raw_bytes) > 0 and written_size != len(raw_bytes):
-                return False, flat_name, f"Uploaded size mismatch: {written_size} vs {len(raw_bytes)}"
-
-            del_res = worker_client.delete_warehouse_file(flat_name)
-            if del_res.get("status") != "success":
-                return False, flat_name, f"Delete flat failed after upload: {del_res.get('error', del_res)}"
-
-            return True, nested_path, None
-        except Exception as exc:
-            return False, flat_name, str(exc)
-
-    migrated_count = 0
-    failed_count = 0
-    errors: List[str] = []
-
-    safe_workers = max(1, min(int(workers), 3))
-    with ThreadPoolExecutor(max_workers=safe_workers) as executor:
-        futures = {executor.submit(_migrate_one, item): item[0] for item in flat_items}
-        for idx, fut in enumerate(as_completed(futures), 1):
-            ok, target, err = fut.result()
-            if ok:
-                migrated_count += 1
-            else:
-                failed_count += 1
-                errors.append(f"{target}: {err}")
-            if progress_callback:
-                progress_callback(idx, total_flat, f"Migrated {migrated_count}/{total_flat} files ({failed_count} failed)")
-
-    summary = f"Migrated {migrated_count}/{total_flat} legacy flat Warehouse files to nested layout ({failed_count} failed)."
-    return {
-        "status": "success" if failed_count == 0 else ("partial" if migrated_count > 0 else "error"),
-        "total_flat": total_flat,
-        "migrated_count": migrated_count,
-        "failed_count": failed_count,
-        "errors": errors[:25],
-        "message": summary,
     }

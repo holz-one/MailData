@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-DuckLake & Warehouse Python Client SDK
-======================================
-A lightweight, zero-dependency Python client for interacting with the Orange Pi RV2
-DuckLake Analytical Lakehouse and Warehouse Server.
+DuckLakeHouse Python Client SDK
+===============================
+A lightweight, zero-dependency Python client for interacting with a
+DuckLakeHouse server (DuckLake tables and raw file warehouse).
 
 Matches the official DuckLake Guide specifications:
 - RESTful Table Operations (GET, PUT, PATCH, DELETE)
@@ -18,7 +18,7 @@ Usage Example:
     from ducklake_client import DuckLakeClient
 
     # Initialize client (optionally scoped to a project partition)
-    client = DuckLakeClient(base_url="http://192.168.18.15:5000", project="dawahtools")
+    client = DuckLakeClient(base_url="http://192.168.18.15:5000", project="iot_telemetry")
 
     # 1. Execute analytical SQL queries
     res = client.query("SELECT * FROM cluster_nodes LIMIT 5")
@@ -93,7 +93,10 @@ class DuckLakeQueryResult:
 class DuckLakeClient:
     """Client interface for DuckLake analytical storage and Warehouse file management."""
 
-    def __init__(self, base_url: str = "http://127.0.0.1:5000", project: Optional[str] = None, timeout: int = 60):
+    def __init__(self, base_url: str = "http://127.0.0.1:5000", project: Optional[str] = None, timeout: int = 60,
+                 api_key: Optional[str] = None):
+        """api_key: from Settings > Application API Keys. Defaults to the DUCKLAKE_API_KEY environment variable."""
+        self.api_key = api_key or os.getenv("DUCKLAKE_API_KEY") or None
         self.base_url = base_url.rstrip("/")
         self.project = project.strip() if project else None
         self.timeout = timeout
@@ -129,6 +132,9 @@ class DuckLakeClient:
                 body_bytes = data
 
         req = urllib.request.Request(url, data=body_bytes, headers=req_headers, method=method)
+        if self.api_key:
+            # Unredirected, so a redirect can never carry the key to another server
+            req.add_unredirected_header("Authorization", f"Bearer {self.api_key}")
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 resp_bytes = resp.read()
@@ -188,7 +194,7 @@ class DuckLakeClient:
         return res.get("projects", [])
 
     def create_project(self, project_id: str, display_name: Optional[str] = None, description: str = "") -> Dict[str, Any]:
-        """Creates a new isolated project partition under /srv/DuckLake and /srv/Warehouse."""
+        """Creates a new project schema in Silver/Gold DuckLake and Bronze Warehouse."""
         payload = {
             "project_id": project_id,
             "display_name": display_name or project_id,
@@ -196,10 +202,10 @@ class DuckLakeClient:
         }
         return self._http_request("POST", "/projects", json_data=payload)
 
-    def get_project_details(self, project_id: Optional[str] = None) -> Dict[str, Any]:
-        """Retrieves details, tables, and files for a project partition."""
+    def get_project_details(self, project_id: Optional[str] = None, files_limit: Optional[int] = None) -> Dict[str, Any]:
+        """Retrieves details, tables, and files (the first files_limit, if given) for a project partition."""
         pid = project_id or self.project or "default"
-        return self._http_request("GET", f"/projects/{pid}")
+        return self._http_request("GET", f"/projects/{pid}", params={"files_limit": files_limit})
 
     def delete_project(self, project_id: Optional[str] = None) -> Dict[str, Any]:
         """Deletes a project partition and drops all its tables and files."""
@@ -211,17 +217,38 @@ class DuckLakeClient:
     # ==========================================================================
     # 4. DuckLake Parquet Table Operations (RESTful)
     # ==========================================================================
+    def list_sources(self) -> Dict[str, Any]:
+        """Lists Bronze warehouse sources (and mounts) and Silver/Gold DuckLake sources."""
+        return self._http_request("GET", "/ducklake/sources")
+
+    def promote_to_gold(
+        self,
+        source_table: str,
+        target_table: Optional[str] = None,
+        project_id: Optional[str] = None,
+        sql_select: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Promotes a Silver DuckLake table into Gold via DuckDB SQL."""
+        payload = {
+            "source_table": source_table,
+            "target_table": target_table,
+            "project_id": project_id or self.project,
+            "sql_select": sql_select,
+        }
+        return self._http_request("POST", "/ducklake/promote", json_data=payload)
+
     def write_table(
         self,
         table_name: str,
         records: List[Dict[str, Any]],
         mode: str = "append",
         project_id: Optional[str] = None,
+        tier: str = "silver",
     ) -> Dict[str, Any]:
         """
-        Writes JSON records to a DuckLake table.
+        Writes JSON records to a DuckLake table (`tier='silver'` or `'gold'`).
         Uses PUT (mode="replace") or PATCH (mode="append").
-        Small inserts automatically leverage DuckLake's Data Inlining feature.
+        Small inserts automatically leverage DuckLake's native Data Inlining feature.
         """
         pid = project_id or self.project
         if pid and pid != "default":
@@ -230,7 +257,7 @@ class DuckLakeClient:
             path = f"/ducklake/tables/{table_name}"
 
         method = "PATCH" if mode.lower() == "append" else "PUT"
-        return self._http_request(method, path, json_data=records)
+        return self._http_request(method, path, json_data=records, params={"tier": tier})
 
     def upload_table_file(
         self,
@@ -238,6 +265,7 @@ class DuckLakeClient:
         file_path_or_buffer: Union[str, bytes],
         mode: str = "replace",
         project_id: Optional[str] = None,
+        tier: str = "silver",
     ) -> Dict[str, Any]:
         """
         Uploads a local CSV, TSV, JSON, or Parquet file directly to create or replace a DuckLake table.
@@ -265,7 +293,7 @@ class DuckLakeClient:
         }
         ct = content_types.get(ext, "application/octet-stream")
         method = "PATCH" if mode.lower() == "append" else "PUT"
-        return self._http_request(method, path, data=content, headers={"Content-Type": ct})
+        return self._http_request(method, path, data=content, headers={"Content-Type": ct}, params={"tier": tier})
 
     def read_table(
         self,
@@ -274,18 +302,21 @@ class DuckLakeClient:
         offset: int = 0,
         columns: Optional[str] = None,
         project_id: Optional[str] = None,
+        tier: str = "silver",
     ) -> Dict[str, Any]:
         """Reads schema, statistics, and preview records for a DuckLake table."""
         pid = project_id or self.project
         path = f"/ducklake/tables/{table_name}"
-        params = {"limit": limit, "offset": offset, "columns": columns, "project_id": pid}
+        params = {"limit": limit, "offset": offset, "columns": columns, "project_id": pid, "tier": tier}
         return self._http_request("GET", path, params=params)
 
-    def delete_table(self, table_name: str, project_id: Optional[str] = None) -> Dict[str, Any]:
-        """Deletes a DuckLake table, removes underlying Parquet files, and cleans metadata."""
+    def delete_table(self, table_name: str, project_id: Optional[str] = None, tier: str = "silver") -> Dict[str, Any]:
+        """Drops a DuckLake table via SQL DROP TABLE."""
         pid = project_id or self.project
         path = f"/ducklake/tables/{table_name}"
-        params = {"project_id": pid} if pid else None
+        params = {"tier": tier}
+        if pid:
+            params["project_id"] = pid
         return self._http_request("DELETE", path, params=params)
 
     # ==========================================================================
@@ -298,10 +329,11 @@ class DuckLakeClient:
         project_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
-        Uploads or replaces a raw file in the Warehouse partition.
+        Uploads or replaces a raw file in the Warehouse partition, keeping any folders in its name.
         Accepts a local file path or raw bytes.
         """
         pid = project_id or self.project
+        remote_filename = urllib.parse.quote(remote_filename)
         if pid and pid != "default":
             path = f"/projects/{pid}/files/{remote_filename}"
         else:
@@ -317,6 +349,14 @@ class DuckLakeClient:
 
         return self._http_request("PUT", path, data=data, headers={"Content-Type": "application/octet-stream"})
 
+    def upload_warehouse_archive(self, tar_bytes: bytes, project_id: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Uploads many raw files in one request, as an uncompressed tar whose folders are kept.
+        Returns {"files": {name: {"file_size_bytes", "sha256"}}, "errors": {name: reason}}.
+        """
+        pid = project_id or self.project or "default"
+        return self._http_request("POST", f"/projects/{pid}/files", data=tar_bytes, headers={"Content-Type": "application/x-tar"})
+
     def read_warehouse_file(
         self,
         remote_filename: str,
@@ -326,8 +366,9 @@ class DuckLakeClient:
     ) -> Dict[str, Any]:
         """Downloads or previews a raw file from the Warehouse."""
         pid = project_id or self.project
+        remote_filename = urllib.parse.quote(remote_filename)
         if pid and pid != "default":
-            path = f"/warehouse/files/{pid}/{remote_filename}"
+            path = f"/projects/{pid}/files/{remote_filename}"
         else:
             path = f"/warehouse/files/{remote_filename}"
         params = {"preview": "true" if preview else None, "max_lines": max_lines}
@@ -336,6 +377,7 @@ class DuckLakeClient:
     def delete_warehouse_file(self, remote_filename: str, project_id: Optional[str] = None) -> Dict[str, Any]:
         """Deletes a raw file from the Warehouse."""
         pid = project_id or self.project
+        remote_filename = urllib.parse.quote(remote_filename)
         if pid and pid != "default":
             path = f"/projects/{pid}/files/{remote_filename}"
         else:
@@ -387,7 +429,7 @@ class DuckLakeClient:
 if __name__ == "__main__":
     import sys
 
-    print("DuckLake & Warehouse Python Client SDK (v1.3.0)")
+    print("DuckLakeHouse Python Client SDK (v1.3.0)")
     host = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:5000"
     client = DuckLakeClient(base_url=host)
     print(f"Connecting to {host}...")

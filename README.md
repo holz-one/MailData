@@ -83,9 +83,9 @@ MailData is a high-performance local email intelligence, conversational threadin
 * **Reverse Order Sorting:** 1-click toggle to list oldest emails first, prioritizing older messages for review and archival.
 
 ### 8. DuckLake Analytical Lakehouse & Warehouse Storage
-* **Remote Lakehouse Architecture:** Integrates directly with remote DuckLake nodes (Orange Pi RV2, `http://192.168.18.15:5000`, project `maildata`).
+* **Remote Lakehouse Architecture:** Integrates directly with remote DuckLake nodes (Orange Pi RV2, `https://ducklake.lab.holz.one`, project `maildata`).
 * **Columnar Parquet Engine:** Streams archived structured email metadata into category-partitioned DuckLake Parquet tables (`marketing_sales`, `work`, `finance`, etc.) with automated small-batch inlining and Parquet buffer flushing.
-* **Warehouse Raw Storage:** Stores exact, byte-for-byte `.mbox` archives in the DuckLake Warehouse partition (`/srv/Warehouse/maildata/`) matching the **identical hierarchical directory layout** (`MailBoxData/[account]/YYYY/MM/DD/msg_*.mbox`).
+* **Warehouse Raw Storage:** Stores exact, byte-for-byte `.mbox` archives in the DuckLake Warehouse as `[email]/YYYY/MM/DD/msg_*.mbox`, with each message's attachments extracted into a folder named after the file.
 * **Selective Move & Local Reclaim:** Select emails by age threshold (older than 3m, 6m, 1y, 2y), category, or individual checkboxes in the UI to upload to DuckLake and safely delete local `.mbox` files to free disk space.
 * **Interactive SQL Query Console:** Vectorized DuckDB SQL console executing live queries on the remote lakehouse with CSV export.
 
@@ -192,28 +192,46 @@ MailData features three autonomous local AI agents operating against your local 
 
 ## DuckLake Analytical Lakehouse & Warehouse
 
-MailData features native zero-dependency integration with the remote **Orange Pi RV2 DuckLake Analytical Lakehouse and Warehouse** service (`http://192.168.18.15:5000`), scoped to project partition `maildata`.
+MailData features native zero-dependency integration with the remote **Orange Pi RV2 DuckLake Analytical Lakehouse and Warehouse** service (`https://ducklake.lab.holz.one`), scoped to project partition `maildata`.
 
 ### Lakehouse Architecture & Capabilities
 * **Category-Partitioned Parquet Tables (`<category>.parquet`):** Structured email metadata (IDs, senders, recipients, dates, categorized classifications, clean bodies, security flags) is vectorized into high-speed columnar Parquet files organized by email category (e.g., `marketing_sales.parquet`, `work.parquet`, `finance.parquet`). This enables partition-level querying and isolated lifecycle management.
-* **Warehouse Raw File Storage:** Backups of raw single-message and folder `.mbox` files are stored byte-for-byte in `/srv/Warehouse/maildata/` preserving the **identical hierarchical folder structure** (`MailBoxData/[account]/[year]/[month]/[day]/msg_*.mbox`), enabling seamless long-term raw preservation and zero-loss parity with local disk storage.
+* **Warehouse Raw File Storage:** Backups of raw single-message and folder `.mbox` files are stored byte-for-byte in the project's Warehouse folder as `[email]/[year]/[month]/[day]/msg_*.mbox`. Attachments are extracted next to them, in `msg_*/`.
 * **Local Disk Reclaim ("Move" Mode):** Users can optionally select "Move & Delete Local Files" during archival. Successfully committed items are persisted on DuckLake, and the local `.mbox` files are safely removed from disk to reclaim local drive capacity.
 * **Vectorized DuckDB SQL Analytics:** The **DuckDB SQL Console** tab in the web UI allows direct analytical queries against DuckLake compute engine with execution timing in milliseconds and one-click CSV export:
   ```sql
   -- Query a specific category table (e.g. Marketing & Sales)
-  SELECT category, COUNT(*) as cnt FROM maildata_marketing_sales GROUP BY category;
+  SELECT category, COUNT(*) as cnt FROM silver.maildata.marketing_sales GROUP BY category;
 
-  -- Timeline distribution across all category Parquet tables
-  SELECT date[:7] as month, COUNT(*) as cnt FROM read_parquet('/srv/DuckLake/maildata/*.parquet') GROUP BY month ORDER BY month DESC;
-
-  -- Cross-category sender analytics across all Parquet tables
-  SELECT from_addr, COUNT(*) as cnt FROM read_parquet('/srv/DuckLake/maildata/*.parquet') GROUP BY from_addr ORDER BY cnt DESC LIMIT 10;
+  -- Several categories together
+  SELECT date[:7] as month, COUNT(*) as cnt
+  FROM (SELECT * FROM silver.maildata.marketing_sales UNION ALL BY NAME SELECT * FROM silver.maildata.work)
+  GROUP BY month ORDER BY month DESC;
   ```
 * **Selection-Based Archival:**
   * **Email Browser Checkboxes (`/emails`):** Select individual or page-wide emails with checkboxes and click **"Archive to DuckLake"** in the floating batch toolbar.
   * **Age Threshold Filter (`/lakehouse`):** Archive emails older than 3 months, 6 months, 1 year, or 2 years in one click.
   * **Category Filter (`/lakehouse`):** Target specific categories (e.g. `marketing_sales`, `newsletters`).
+* **Access:** Create an application API key in DuckLakeHouse (Settings > Application API keys) and put it in `.env` as `DUCKLAKE_API_KEY`.
 * **Python SDK (`ducklake_client.py`):** Standard-library zero-dependency client providing `write_table()`, `read_table()`, `upload_warehouse_file()`, `read_warehouse_file()`, `query()`, `flush_inlined()`, and `compact()`.
+
+### Importing mailboxes into the Warehouse
+
+```bash
+maildata warehouse-import --dry-run                          # count files and attachments only
+maildata warehouse-import --account me@example.com --year 2024
+maildata warehouse-import                                    # everything
+```
+
+```
+me@example.com/2024/03/05/msg_111721_713cb5f1bc.mbox         # the message, byte for byte
+me@example.com/2024/03/05/msg_111721_713cb5f1bc/invoice.pdf  # its attachments
+```
+
+* Safe to interrupt: run it again to continue. A file counts as imported once the server returns a matching SHA-256.
+* Exact copies of a message are left out, except those the local database refers to. `--all-copies` imports them too.
+* `--delete-local` moves instead of copying. MailData then reads those messages from the Warehouse, which holds the only copy, so back it up.
+* Needs a DuckLakeHouse server that accepts `POST /projects/<id>/files`.
 
 ---
 
@@ -438,11 +456,11 @@ The **Server Email Browser** provides a zero-latency, direct IMAP interface for 
   * **View Button (`<i class="fa-regular fa-envelope-open"></i> View`):** Opens full message viewer.
   * **Info Button (`<i class="fa-solid fa-circle-info"></i>`):** Opens full RFC 2822 header and mbox metadata popup modal.
 * **DuckLake Lakehouse (`/lakehouse`):** Dedicated analytical lakehouse and storage partition manager:
-  * **Cluster Status:** Displays real-time connection state (`http://192.168.18.15:5000`), DuckDB engine version, and available storage space.
+  * **Cluster Status:** Displays real-time connection state (`https://ducklake.lab.holz.one`), DuckDB engine version, and available storage space.
   * **Archived Emails Browser:** Filter and search through emails archived in DuckLake with detail inspector modal.
   * **Archive & Move Hub:** Bulk transfer emails and `.mbox` files by age threshold (older than 3m, 6m, 1y, 2y), category, or mailbox source, with optional local `.mbox` deletion.
   * **Warehouse Explorer:** Browse exact RFC 822 `.mbox` raw files stored in the DuckLake warehouse with raw line preview and deletion capabilities.
-  * **DuckDB SQL Query Console:** Vectorized analytical SQL editor executing live queries against category tables (e.g. `maildata_marketing_sales`, `read_parquet('/srv/DuckLake/maildata/*.parquet')`) with preset queries and CSV export.
+  * **DuckDB SQL Query Console:** Vectorized analytical SQL editor executing live queries against category tables (e.g. `silver.maildata.marketing_sales`) with preset queries and CSV export.
 * **Email Detail (`/emails/<id>`):**
   * Clean text view by default with collapsible quoted reply history.
   * Formatted HTML view in an isolated sandbox with zero script execution.
