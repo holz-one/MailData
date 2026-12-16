@@ -19,3 +19,7 @@ build/
 MailBoxData/
 mail/
 private_docs/
+
+# Local AI agent configuration overrides
+GEMINI.local.md
+.agents/rules/*.local.md

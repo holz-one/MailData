@@ -1,0 +1,962 @@
+{% extends "base.html" %}
+
+{% block title %}DuckLake Analytical Lakehouse &bull; MailData{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  <!-- Top Header & DuckLake Server Status Banner -->
+  <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-5">
+    <div class="space-y-1">
+      <div class="flex items-center gap-2">
+        <a href="{{ url_for('main.emails') }}" class="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1 transition">
+          <i class="fa-solid fa-arrow-left text-[10px]"></i>
+          <span>Back to Emails</span>
+        </a>
+        <span class="text-slate-600">&bull;</span>
+        <span class="text-xs text-slate-400">Orange Pi RV2 Analytical Lakehouse Engine</span>
+      </div>
+      <h1 class="text-2xl font-bold text-white flex items-center gap-2.5">
+        <i class="fa-solid fa-water text-cyan-400"></i>
+        <span>DuckLake Lakehouse</span>
+        {% if status.online %}
+          <span class="inline-flex items-center gap-1.5 text-xs font-mono font-medium bg-emerald-500/15 text-emerald-300 px-2.5 py-0.5 rounded-full border border-emerald-500/30">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            Online &bull; DuckDB {{ status.duckdb_version }}
+          </span>
+        {% else %}
+          <span class="inline-flex items-center gap-1.5 text-xs font-mono font-medium bg-rose-500/15 text-rose-300 px-2.5 py-0.5 rounded-full border border-rose-500/30">
+            <span class="w-2 h-2 rounded-full bg-rose-400"></span>
+            Offline
+          </span>
+        {% endif %}
+      </h1>
+      <p class="text-xs text-slate-400">
+        High-performance analytical storage powered by remote DuckDB Parquet tables and Warehouse partition (<span class="font-mono text-cyan-300">{{ status.base_url }}</span> &bull; project: <span class="font-mono text-cyan-300">{{ status.project }}</span>).
+      </p>
+    </div>
+
+    <!-- Header Actions -->
+    <div class="flex flex-wrap items-center gap-2.5">
+      <button onclick="flushLakehouseBuffer()" 
+              class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl border border-slate-700 shadow-sm transition flex items-center gap-1.5" 
+              title="Flush inlined records buffer into persistent Parquet">
+        <i class="fa-solid fa-hard-drive text-cyan-400 text-xs"></i>
+        <span>Flush Parquet</span>
+      </button>
+
+      <button onclick="switchTab('archive')" 
+              class="px-3.5 py-2 bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white text-xs font-semibold rounded-xl shadow transition flex items-center gap-2">
+        <i class="fa-solid fa-box-archive"></i>
+        <span>Archive & Move Hub</span>
+      </button>
+    </div>
+  </div>
+
+  {% if not status.online %}
+    <div class="p-4 rounded-xl bg-rose-950/40 border border-rose-500/50 text-rose-200 text-sm flex items-start gap-3">
+      <i class="fa-solid fa-triangle-exclamation text-rose-400 text-lg mt-0.5"></i>
+      <div>
+        <p class="font-semibold">Unable to connect to DuckLake server</p>
+        <p class="text-xs text-rose-300 mt-1">
+          Server at <code class="bg-rose-900/60 px-1 py-0.5 rounded font-mono">{{ status.base_url }}</code> did not respond. 
+          Error: {{ status.error }}. Please verify the Orange Pi RV2 service is active.
+        </p>
+      </div>
+    </div>
+  {% endif %}
+
+  <!-- Metrics Overview Cards -->
+  <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+    <!-- Total Archived Emails -->
+    <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 shadow-sm flex items-center justify-between">
+      <div>
+        <p class="text-[11px] font-medium text-slate-400 uppercase tracking-wider">Archived in Lakehouse</p>
+        <p class="text-2xl font-bold text-white mt-1">{{ "{:,}".format(status.total_rows) }}</p>
+        <p class="text-[10px] text-cyan-400 font-mono mt-0.5">Across category tables</p>
+      </div>
+      <div class="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400">
+        <i class="fa-solid fa-envelope-circle-check text-lg"></i>
+      </div>
+    </div>
+
+    <!-- Parquet Tables -->
+    <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 shadow-sm flex items-center justify-between">
+      <div>
+        <p class="text-[11px] font-medium text-slate-400 uppercase tracking-wider">Parquet Tables</p>
+        <p class="text-2xl font-bold text-white mt-1">{{ status.tables_count }}</p>
+        <p class="text-[10px] text-slate-400 font-mono mt-0.5">Partition: {{ status.project }}</p>
+      </div>
+      <div class="w-10 h-10 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
+        <i class="fa-solid fa-table text-lg"></i>
+      </div>
+    </div>
+
+    <!-- Raw Warehouse Files -->
+    <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 shadow-sm flex items-center justify-between">
+      <div>
+        <p class="text-[11px] font-medium text-slate-400 uppercase tracking-wider">Warehouse Files</p>
+        <p class="text-2xl font-bold text-white mt-1">{{ status.raw_files_count }}</p>
+        <p class="text-[10px] text-emerald-400 font-mono mt-0.5">Raw .mbox archives</p>
+      </div>
+      <div class="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
+        <i class="fa-solid fa-boxes-packing text-lg"></i>
+      </div>
+    </div>
+
+    <!-- Storage Capacity / Free -->
+    <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 shadow-sm flex items-center justify-between">
+      <div>
+        <p class="text-[11px] font-medium text-slate-400 uppercase tracking-wider">Storage Capacity</p>
+        <p class="text-2xl font-bold text-white mt-1">{{ status.disk_free_gb }} <span class="text-xs font-normal text-slate-400">GB Free</span></p>
+        <p class="text-[10px] text-amber-400 font-mono mt-0.5">{{ "{:,.1f}".format(status.total_bytes / 1024) if status.total_bytes else '0' }} KB used</p>
+      </div>
+      <div class="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
+        <i class="fa-solid fa-database text-lg"></i>
+      </div>
+    </div>
+  </div>
+
+  <!-- Lakehouse Navigation Tabs -->
+  <div class="flex items-center gap-2 border-b border-slate-800/80 pb-2">
+    <button onclick="switchTab('emails')" id="tab-btn-emails"
+            class="px-4 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-2 {% if tab == 'emails' or not tab %}bg-cyan-600 text-white shadow-sm{% else %}bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800{% endif %}">
+      <i class="fa-solid fa-envelope-open-text text-sm"></i>
+      <span>Archived Emails</span>
+      <span class="px-1.5 py-0.2 rounded text-[10px] font-mono {% if tab == 'emails' %}bg-cyan-500/40{% else %}bg-slate-800 text-slate-400{% endif %}">
+        {{ "{:,}".format(status.total_rows) }}
+      </span>
+    </button>
+
+    <button onclick="switchTab('archive')" id="tab-btn-archive"
+            class="px-4 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-2 {% if tab == 'archive' %}bg-cyan-600 text-white shadow-sm{% else %}bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800{% endif %}">
+      <i class="fa-solid fa-dolly text-sm text-cyan-400"></i>
+      <span>Archive & Move Manager</span>
+    </button>
+
+    <button onclick="switchTab('warehouse')" id="tab-btn-warehouse"
+            class="px-4 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-2 {% if tab == 'warehouse' %}bg-cyan-600 text-white shadow-sm{% else %}bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800{% endif %}">
+      <i class="fa-solid fa-boxes-packing text-sm text-emerald-400"></i>
+      <span>Warehouse Raw Files</span>
+      <span class="px-1.5 py-0.2 rounded text-[10px] font-mono {% if tab == 'warehouse' %}bg-cyan-500/40{% else %}bg-slate-800 text-slate-400{% endif %}">
+        {{ status.raw_files_count }}
+      </span>
+    </button>
+
+    <button onclick="switchTab('query')" id="tab-btn-query"
+            class="px-4 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-2 {% if tab == 'query' %}bg-cyan-600 text-white shadow-sm{% else %}bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800{% endif %}">
+      <i class="fa-solid fa-terminal text-sm text-purple-400"></i>
+      <span>DuckDB SQL Console</span>
+    </button>
+  </div>
+
+  <!-- TAB 1: ARCHIVED EMAILS BROWSER -->
+  <div id="tab-content-emails" class="space-y-4 {% if tab != 'emails' and tab %}hidden{% endif %}">
+    <!-- Filter Bar -->
+    <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-4 shadow-sm">
+      <form action="{{ url_for('lakehouse.lakehouse_page') }}" method="GET" class="flex flex-col sm:flex-row items-center gap-3">
+        <input type="hidden" name="tab" value="emails">
+        
+        <div class="flex-1 w-full relative">
+          <input type="text" name="search" value="{{ search }}" placeholder="Search archived subjects, senders, content in DuckLake..." 
+                 class="w-full bg-slate-950 border border-slate-700 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500">
+          <i class="fa-solid fa-magnifying-glass absolute left-2.5 top-2 text-slate-500 text-xs"></i>
+        </div>
+
+        <div class="w-full sm:w-56">
+          <select name="category" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-500">
+            <option value="">All Categories</option>
+            {% for cat in all_categories %}
+              <option value="{{ cat }}" {% if category == cat %}selected{% endif %}>{{ cat }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <button type="submit" class="w-full sm:w-auto px-4 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold rounded-lg transition shadow-sm">
+          Search Lakehouse
+        </button>
+
+        {% if search or category %}
+        <a href="{{ url_for('lakehouse.lakehouse_page', tab='emails') }}" class="text-xs text-slate-400 hover:text-white transition flex items-center gap-1">
+          <i class="fa-solid fa-xmark"></i> Clear
+        </a>
+        {% endif %}
+      </form>
+    </div>
+
+    <!-- Email Table -->
+    <div class="bg-slate-900/60 border border-slate-800 rounded-xl shadow-sm overflow-hidden">
+      <table class="w-full table-fixed text-left text-xs text-slate-300">
+        <thead class="text-slate-400 border-b border-slate-800 bg-slate-950/60 uppercase font-mono text-[11px]">
+          <tr>
+            <th class="py-3 px-4 w-32 whitespace-nowrap">Date</th>
+            <th class="py-3 px-4 w-52">Sender & Recipient</th>
+            <th class="py-3 px-4">Subject & Snippet</th>
+            <th class="py-3 px-4 w-36">Archived At</th>
+            <th class="py-3 px-4 text-right w-24 whitespace-nowrap">Inspect</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800/60">
+          {% for em in emails %}
+          <tr class="hover:bg-slate-800/40 transition">
+            <!-- Date -->
+            <td class="py-3 px-4 font-mono text-slate-400 whitespace-nowrap align-top">
+              {{ em.date[:16] if em.date else '-' }}
+            </td>
+
+            <!-- Sender & Recipient -->
+            <td class="py-3 px-4 font-medium text-slate-200 align-top break-words">
+              <div class="break-words leading-snug">{{ em.sender }}</div>
+              {% if em.recipient %}
+              <div class="text-[10px] text-slate-500 break-words mt-0.5 leading-snug">to: {{ em.recipient }}</div>
+              {% endif %}
+            </td>
+
+            <!-- Subject & Snippet -->
+            <td class="py-3 px-4 align-top break-words min-w-0">
+              <div class="space-y-1">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="font-semibold text-slate-100 text-sm leading-snug">
+                    {{ em.subject or '(No subject)' }}
+                  </span>
+                  {% if em.category %}
+                    <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 shrink-0">
+                      {{ em.category }}
+                    </span>
+                  {% endif %}
+                  {% if em.is_suspicious %}
+                    <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30 shrink-0">
+                      Suspicious
+                    </span>
+                  {% endif %}
+                </div>
+                {% if em.snippet %}
+                <div class="text-slate-400 text-xs leading-relaxed font-sans break-words line-clamp-2">
+                  {{ em.snippet }}
+                </div>
+                {% endif %}
+              </div>
+            </td>
+
+            <!-- Archived Timestamp -->
+            <td class="py-3 px-4 font-mono text-slate-400 text-[11px] align-top whitespace-nowrap">
+              {{ em.archived_at[:19].replace('T', ' ') if em.archived_at else '-' }}
+            </td>
+
+            <!-- Actions -->
+            <td class="py-3 px-4 text-right align-top whitespace-nowrap">
+              <button onclick="viewLakehouseEmail('{{ em.id }}')" 
+                      class="px-2.5 py-1 bg-slate-800 hover:bg-cyan-900/60 text-cyan-300 hover:text-cyan-200 rounded-lg text-xs font-medium border border-slate-700 hover:border-cyan-500/40 transition">
+                Inspect
+              </button>
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="5" class="py-12 text-center text-slate-500">
+              <i class="fa-solid fa-water text-3xl mb-2 block text-cyan-500/40"></i>
+              No emails archived in DuckLake yet matching this filter.
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+
+      <!-- Pagination -->
+      {% if total_pages > 1 %}
+      <div class="px-4 py-3 border-t border-slate-800 flex items-center justify-between text-xs bg-slate-950/40">
+        <div class="text-slate-400">
+          Page <span class="font-semibold text-white">{{ page }}</span> of <span class="font-semibold text-white">{{ total_pages }}</span>
+          <span class="text-slate-500 ml-2">({{ "{:,}".format(total) }} total matching)</span>
+        </div>
+        <div class="flex items-center space-x-2">
+          {% if page > 1 %}
+          <a href="{{ url_for('lakehouse.lakehouse_page', tab='emails', page=page-1, search=search, category=category) }}" 
+             class="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-white rounded font-medium transition">
+            &larr; Previous
+          </a>
+          {% endif %}
+          
+          {% if page < total_pages %}
+          <a href="{{ url_for('lakehouse.lakehouse_page', tab='emails', page=page+1, search=search, category=category) }}" 
+             class="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-white rounded font-medium transition">
+            Next &rarr;
+          </a>
+          {% endif %}
+        </div>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- TAB 2: ARCHIVE & MOVE MANAGER -->
+  <div id="tab-content-archive" class="space-y-6 {% if tab != 'archive' %}hidden{% endif %}">
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <!-- Left Column: Selection & Configuration Form -->
+      <div class="lg:col-span-2 bg-slate-900/80 border border-slate-800 rounded-xl p-5 shadow-sm space-y-5">
+        <div>
+          <h2 class="text-base font-bold text-white flex items-center gap-2">
+            <i class="fa-solid fa-dolly text-cyan-400"></i>
+            <span>Move & Archive to DuckLake</span>
+          </h2>
+          <p class="text-xs text-slate-400 mt-1">
+            Transfer local email messages and raw <code class="font-mono text-cyan-300">.mbox</code> files to the DuckLake analytical service and warehouse storage.
+          </p>
+        </div>
+
+        <!-- Filter Criteria Grid -->
+        <div class="space-y-4">
+          <!-- Quick Age Filter Selection -->
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
+              1. Select by Age (Older than)
+            </label>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <button type="button" onclick="selectAgeFilter(3, this)" 
+                      class="age-btn px-3 py-2.5 rounded-xl border border-slate-800 bg-slate-950 hover:border-cyan-500/60 text-left transition text-xs group">
+                <span class="block font-semibold text-slate-200 group-hover:text-cyan-300">&gt; 3 Months</span>
+                <span class="text-[10px] text-slate-500 block mt-0.5">Quarterly archival</span>
+              </button>
+              <button type="button" onclick="selectAgeFilter(6, this)" 
+                      class="age-btn px-3 py-2.5 rounded-xl border border-slate-800 bg-slate-950 hover:border-cyan-500/60 text-left transition text-xs group">
+                <span class="block font-semibold text-slate-200 group-hover:text-cyan-300">&gt; 6 Months</span>
+                <span class="text-[10px] text-slate-500 block mt-0.5">{{ "{:,}".format(local_stats.older_6m) }} eligible</span>
+              </button>
+              <button type="button" onclick="selectAgeFilter(12, this)" 
+                      class="age-btn px-3 py-2.5 rounded-xl border border-slate-800 bg-slate-950 hover:border-cyan-500/60 text-left transition text-xs group">
+                <span class="block font-semibold text-slate-200 group-hover:text-cyan-300">&gt; 1 Year</span>
+                <span class="text-[10px] text-slate-500 block mt-0.5">{{ "{:,}".format(local_stats.older_1y) }} eligible</span>
+              </button>
+              <button type="button" onclick="selectAgeFilter(24, this)" 
+                      class="age-btn px-3 py-2.5 rounded-xl border border-slate-800 bg-slate-950 hover:border-cyan-500/60 text-left transition text-xs group">
+                <span class="block font-semibold text-slate-200 group-hover:text-cyan-300">&gt; 2 Years</span>
+                <span class="text-[10px] text-slate-500 block mt-0.5">{{ "{:,}".format(local_stats.older_2y) }} eligible</span>
+              </button>
+            </div>
+            <input type="hidden" id="archive-age-months" value="0">
+          </div>
+
+          <!-- Category Selection -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
+                2. Filter by Category (Optional)
+              </label>
+              <select id="archive-category" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500">
+                <option value="">Any Category (All)</option>
+                <option value="marketing_sales">marketing_sales (Promotional & Ads)</option>
+                <option value="newsletters">newsletters</option>
+                <option value="subscriptions">subscriptions</option>
+                <option value="receipts">receipts</option>
+                {% for cat in all_categories %}
+                  {% if cat not in ['marketing_sales', 'newsletters', 'subscriptions', 'receipts'] %}
+                  <option value="{{ cat }}">{{ cat }}</option>
+                  {% endif %}
+                {% endfor %}
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
+                3. Mailbox / Source Path (Optional)
+              </label>
+              <select id="archive-mbox-source" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500 truncate">
+                <option value="">All Mailboxes (Local Store)</option>
+                {% for src in all_sources %}
+                  <option value="{{ src }}">{{ src }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+
+          <!-- Archival Options Checkboxes -->
+          <div class="pt-3 border-t border-slate-800 space-y-3">
+            <label class="flex items-center gap-3 p-3 rounded-lg bg-slate-950 border border-slate-800 hover:border-slate-700 cursor-pointer">
+              <input type="checkbox" id="archive-upload-warehouse" checked class="rounded bg-slate-900 border-slate-700 text-cyan-500 focus:ring-0">
+              <div>
+                <span class="text-xs font-semibold text-slate-200 block">Upload raw .mbox files to DuckLake Warehouse</span>
+                <span class="text-[11px] text-slate-400 block mt-0.5">Saves byte-for-byte exact RFC 822 email files in <code class="text-cyan-300 font-mono">/srv/Warehouse/maildata/</code> for permanent raw storage.</span>
+              </div>
+            </label>
+
+            <label class="flex items-center gap-3 p-3 rounded-lg bg-slate-950 border border-slate-800 hover:border-slate-700 cursor-pointer">
+              <input type="checkbox" id="archive-move-delete-local" class="rounded bg-slate-900 border-slate-700 text-rose-500 focus:ring-0">
+              <div>
+                <span class="text-xs font-semibold text-rose-300 block flex items-center gap-1.5">
+                  <i class="fa-solid fa-trash-can text-rose-400"></i> Move & Delete Local .mbox Files
+                </span>
+                <span class="text-[11px] text-slate-400 block mt-0.5">Physically removes local .mbox files from disk after successful DuckLake upload to reclaim local disk space.</span>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- Submit Button -->
+        <div class="pt-3 flex items-center justify-between border-t border-slate-800">
+          <div id="archive-selection-summary" class="text-xs text-slate-400 font-mono">
+            Select age or category above to begin.
+          </div>
+          <button type="button" onclick="startLakehouseArchival()" id="btn-start-archive"
+                  class="px-5 py-2.5 bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold rounded-xl shadow-lg transition flex items-center gap-2">
+            <i class="fa-solid fa-cloud-arrow-up"></i>
+            <span>Archive to DuckLake</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Right Column: Local Database & Lakehouse Sync Summary -->
+      <div class="space-y-4">
+        <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-5 shadow-sm space-y-4">
+          <h3 class="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
+            <i class="fa-solid fa-chart-simple text-cyan-400"></i>
+            <span>Local Mailbox Inventory</span>
+          </h3>
+          <div class="space-y-3 text-xs">
+            <div class="flex items-center justify-between pb-2 border-b border-slate-800/80">
+              <span class="text-slate-400">Total Local Emails</span>
+              <span class="font-mono font-bold text-white">{{ "{:,}".format(local_stats.total_local) }}</span>
+            </div>
+            <div class="flex items-center justify-between pb-2 border-b border-slate-800/80">
+              <span class="text-slate-400">Older than 6 Months</span>
+              <span class="font-mono font-semibold text-amber-300">{{ "{:,}".format(local_stats.older_6m) }}</span>
+            </div>
+            <div class="flex items-center justify-between pb-2 border-b border-slate-800/80">
+              <span class="text-slate-400">Older than 1 Year</span>
+              <span class="font-mono font-semibold text-rose-300">{{ "{:,}".format(local_stats.older_1y) }}</span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-slate-400">Older than 2 Years</span>
+              <span class="font-mono font-semibold text-rose-400">{{ "{:,}".format(local_stats.older_2y) }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-cyan-950/30 border border-cyan-500/20 rounded-xl p-4 text-xs text-cyan-200 space-y-2">
+          <div class="font-semibold text-cyan-300 flex items-center gap-1.5">
+            <i class="fa-solid fa-circle-info text-cyan-400"></i>
+            <span>DuckLake Architecture</span>
+          </div>
+          <p class="text-slate-300 leading-relaxed text-[11px]">
+            When emails are archived, DuckLake writes structured columnar metadata into category-partitioned Parquet files (<code class="text-cyan-300 font-mono">&lt;category&gt;.parquet</code>) for instant sub-second SQL queries, and concurrently streams the complete raw <code class="text-cyan-300 font-mono">.mbox</code> payload to the Warehouse partition preserving the identical local directory structure.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 3: WAREHOUSE RAW FILES EXPLORER -->
+  <div id="tab-content-warehouse" class="space-y-4 {% if tab != 'warehouse' %}hidden{% endif %}">
+    <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-4 shadow-sm flex items-center justify-between">
+      <div>
+        <h2 class="text-sm font-bold text-white flex items-center gap-2">
+          <i class="fa-solid fa-boxes-packing text-emerald-400"></i>
+          <span>DuckLake Warehouse File Repository</span>
+        </h2>
+        <p class="text-xs text-slate-400 mt-0.5">
+          Exact byte-for-byte archived <code class="font-mono text-emerald-300">.mbox</code> files stored under <code class="font-mono text-emerald-300">/srv/Warehouse/maildata/</code>.
+        </p>
+      </div>
+      <div class="flex items-center gap-2">
+        {% if flat_warehouse_count > 0 %}
+        <button onclick="migrateWarehouseLayout()" id="btn-migrate-warehouse"
+                class="px-3 py-1.5 rounded-lg text-xs bg-amber-600/20 hover:bg-amber-600/40 text-amber-300 border border-amber-500/40 transition flex items-center gap-1.5">
+          <i class="fa-solid fa-folder-tree text-[11px]"></i> Fix {{ flat_warehouse_count }} Flat Path(s)
+        </button>
+        {% endif %}
+        <button onclick="window.location.reload()" class="px-3 py-1.5 rounded-lg text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 transition flex items-center gap-1.5">
+          <i class="fa-solid fa-arrows-rotate text-[11px]"></i> Refresh
+        </button>
+      </div>
+    </div>
+
+    <div class="bg-slate-900/60 border border-slate-800 rounded-xl shadow-sm overflow-hidden">
+      <table class="w-full table-fixed text-left text-xs text-slate-300">
+        <thead class="text-slate-400 border-b border-slate-800 bg-slate-950/60 uppercase font-mono text-[11px]">
+          <tr>
+            <th class="py-3 px-4">Raw File Name</th>
+            <th class="py-3 px-4 w-32">Format</th>
+            <th class="py-3 px-4 w-36">Size</th>
+            <th class="py-3 px-4 w-44">Last Updated</th>
+            <th class="py-3 px-4 text-right w-36 whitespace-nowrap">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800/60">
+          {% for rf in status.raw_files %}
+          {% set target_path = rf.source_path or rf.name or rf.file_name %}
+          <tr class="hover:bg-slate-800/40 transition">
+            <td class="py-3 px-4 font-mono text-slate-200 break-words">
+              <i class="fa-regular fa-file-lines text-emerald-400 mr-2"></i>
+              <span class="text-emerald-300 font-semibold">{{ target_path }}</span>
+            </td>
+            <td class="py-3 px-4 font-mono text-slate-400">
+              {{ rf.format or 'mbox' }}
+            </td>
+            <td class="py-3 px-4 font-mono text-slate-300">
+              {{ "{:,.1f} KB".format(rf.file_size_bytes / 1024) if rf.file_size_bytes else '-' }}
+            </td>
+            <td class="py-3 px-4 font-mono text-slate-400 text-[11px]">
+              {{ (rf.updated_at or '')[:19].replace('T', ' ') if rf.updated_at else '-' }}
+            </td>
+            <td class="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
+              <button data-path="{{ target_path }}" onclick="previewWarehouseFile(this.dataset.path)" 
+                      class="px-2.5 py-1 bg-slate-800 hover:bg-emerald-950/60 text-emerald-300 hover:text-emerald-200 rounded-lg text-xs font-medium border border-slate-700 hover:border-emerald-500/40 transition">
+                Preview
+              </button>
+              <button data-path="{{ target_path }}" onclick="deleteWarehouseFile(this.dataset.path)" 
+                      class="px-2.5 py-1 bg-slate-800 hover:bg-rose-950/60 text-rose-400 hover:text-rose-300 rounded-lg text-xs font-medium border border-slate-700 hover:border-rose-500/40 transition">
+                Delete
+              </button>
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="5" class="py-12 text-center text-slate-500">
+              <i class="fa-solid fa-boxes-packing text-3xl mb-2 block text-emerald-500/40"></i>
+              No raw .mbox files uploaded to DuckLake Warehouse yet.
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- TAB 4: DUCKDB SQL QUERY CONSOLE -->
+  <div id="tab-content-query" class="space-y-4 {% if tab != 'query' %}hidden{% endif %}">
+    <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-5 shadow-sm space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 class="text-sm font-bold text-white flex items-center gap-2">
+            <i class="fa-solid fa-terminal text-purple-400"></i>
+            <span>DuckDB Analytical Query Engine</span>
+          </h2>
+          <p class="text-xs text-slate-400 mt-0.5">
+            Execute vectorized SQL queries against DuckLake category tables (e.g. <code class="font-mono text-cyan-300">maildata_marketing_sales</code>, <code class="font-mono text-cyan-300">maildata_work</code>, or across all categories via <code class="font-mono text-cyan-300">read_parquet('/srv/DuckLake/maildata/*.parquet')</code>).
+          </p>
+        </div>
+
+        <!-- Sample Query Pills -->
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="text-[11px] text-slate-400 font-semibold uppercase">Presets:</span>
+          <button type="button" onclick="loadSampleQuery('categories')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-purple-300 font-mono transition">Categories</button>
+          <button type="button" onclick="loadSampleQuery('marketing')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-cyan-300 font-mono transition">Marketing Table</button>
+          <button type="button" onclick="loadSampleQuery('months')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-emerald-300 font-mono transition">By Month</button>
+          <button type="button" onclick="loadSampleQuery('senders')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-amber-300 font-mono transition">Top Senders</button>
+          <button type="button" onclick="loadSampleQuery('threats')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-rose-300 font-mono transition">Threats</button>
+        </div>
+      </div>
+
+      <!-- SQL Input Box -->
+      <div class="relative">
+        <textarea id="sql-query-input" rows="4" 
+                  class="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-xs font-mono text-cyan-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500 shadow-inner"
+                  placeholder="SELECT category, COUNT(*) as count FROM read_parquet('/srv/DuckLake/maildata/*.parquet') GROUP BY category ORDER BY count DESC LIMIT 20">SELECT category, COUNT(*) as count FROM read_parquet('/srv/DuckLake/maildata/*.parquet') GROUP BY category ORDER BY count DESC LIMIT 20</textarea>
+      </div>
+
+      <div class="flex items-center justify-between">
+        <span class="text-[11px] text-slate-500 font-mono">
+          Engine: DuckDB {{ status.duckdb_version }} &bull; Parquet Zero-Copy
+        </span>
+        <button type="button" onclick="executeLakehouseQuery()" id="btn-run-query"
+                class="px-5 py-2 bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold rounded-xl shadow transition flex items-center gap-2">
+          <i class="fa-solid fa-play text-xs"></i>
+          <span>Run SQL Query</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Query Results Container -->
+    <div id="query-results-box" class="hidden bg-slate-900/60 border border-slate-800 rounded-xl shadow-sm overflow-hidden">
+      <div class="p-3 bg-slate-950/80 border-b border-slate-800 flex items-center justify-between text-xs">
+        <div class="flex items-center gap-3">
+          <span class="font-bold text-white flex items-center gap-1.5">
+            <i class="fa-solid fa-table-cells text-cyan-400"></i> Query Results
+          </span>
+          <span id="query-stats-badge" class="font-mono text-slate-400"></span>
+        </div>
+        <button onclick="exportQueryToCsv()" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-xs transition flex items-center gap-1">
+          <i class="fa-solid fa-file-csv"></i> Export CSV
+        </button>
+      </div>
+
+      <div class="overflow-x-auto max-h-[500px]">
+        <table id="query-table" class="w-full text-left text-xs text-slate-300">
+          <thead id="query-table-head" class="text-slate-400 border-b border-slate-800 bg-slate-950/60 font-mono text-[11px] sticky top-0">
+          </thead>
+          <tbody id="query-table-body" class="divide-y divide-slate-800/60">
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Email Detail Modal -->
+<div id="lakehouse-email-modal" class="fixed inset-0 z-50 hidden bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] flex flex-col">
+    <div class="flex items-start justify-between border-b border-slate-800 pb-3">
+      <div>
+        <span class="text-[10px] uppercase tracking-wider font-mono text-cyan-400 block">Archived DuckLake Record</span>
+        <h3 id="lem-subject" class="text-base font-bold text-white mt-0.5"></h3>
+      </div>
+      <button onclick="closeLakehouseEmailModal()" class="text-slate-400 hover:text-white text-lg">&times;</button>
+    </div>
+
+    <div class="grid grid-cols-2 gap-3 text-xs border-b border-slate-800 pb-3">
+      <div>
+        <span class="text-slate-500 block">From:</span>
+        <span id="lem-sender" class="font-medium text-slate-200"></span>
+      </div>
+      <div>
+        <span class="text-slate-500 block">To:</span>
+        <span id="lem-recipient" class="font-medium text-slate-200"></span>
+      </div>
+      <div>
+        <span class="text-slate-500 block">Date:</span>
+        <span id="lem-date" class="font-mono text-slate-300"></span>
+      </div>
+      <div>
+        <span class="text-slate-500 block">Category:</span>
+        <span id="lem-category" class="font-mono text-cyan-300"></span>
+      </div>
+      <div class="col-span-2">
+        <span class="text-slate-500 block">Source Mbox:</span>
+        <span id="lem-source" class="font-mono text-slate-400 text-[11px]"></span>
+      </div>
+    </div>
+
+    <div class="flex-1 overflow-y-auto bg-slate-950 p-4 rounded-xl border border-slate-800 font-sans text-xs text-slate-300 whitespace-pre-wrap leading-relaxed" id="lem-body">
+    </div>
+
+    <div class="pt-2 flex justify-end">
+      <button onclick="closeLakehouseEmailModal()" class="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-medium">
+        Close
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Warehouse Raw File Preview Modal -->
+<div id="warehouse-preview-modal" class="fixed inset-0 z-50 hidden bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-3xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] flex flex-col">
+    <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+      <div class="flex items-center gap-2">
+        <i class="fa-solid fa-boxes-packing text-emerald-400"></i>
+        <h3 id="wpm-filename" class="text-sm font-bold text-white font-mono"></h3>
+      </div>
+      <button onclick="closeWarehousePreviewModal()" class="text-slate-400 hover:text-white text-lg">&times;</button>
+    </div>
+
+    <div class="flex-1 overflow-y-auto bg-slate-950 p-4 rounded-xl border border-slate-800 font-mono text-[11px] text-slate-300 whitespace-pre leading-relaxed" id="wpm-content">
+    </div>
+
+    <div class="pt-2 flex justify-end">
+      <button onclick="closeWarehousePreviewModal()" class="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-medium">
+        Close
+      </button>
+    </div>
+  </div>
+</div>
+
+<script>
+// Tab Switching
+function switchTab(tabName) {
+  ['emails', 'archive', 'warehouse', 'query'].forEach(t => {
+    const content = document.getElementById('tab-content-' + t);
+    const btn = document.getElementById('tab-btn-' + t);
+    if (content) {
+      if (t === tabName) {
+        content.classList.remove('hidden');
+      } else {
+        content.classList.add('hidden');
+      }
+    }
+    if (btn) {
+      if (t === tabName) {
+        btn.className = "px-4 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-2 bg-cyan-600 text-white shadow-sm";
+      } else {
+        btn.className = "px-4 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800";
+      }
+    }
+  });
+
+  // Update URL without full refresh
+  const url = new URL(window.location);
+  url.searchParams.set('tab', tabName);
+  window.history.replaceState({}, '', url);
+}
+
+// Age Filter Button Selector
+function selectAgeFilter(months, btnEl) {
+  document.querySelectorAll('.age-btn').forEach(b => {
+    b.classList.remove('border-cyan-500', 'bg-cyan-950/40');
+    b.classList.add('border-slate-800', 'bg-slate-950');
+  });
+
+  const ageInput = document.getElementById('archive-age-months');
+  if (parseInt(ageInput.value) === months) {
+    ageInput.value = "0";
+    document.getElementById('archive-selection-summary').innerText = "Select age or category above to begin.";
+  } else {
+    ageInput.value = months.toString();
+    btnEl.classList.remove('border-slate-800', 'bg-slate-950');
+    btnEl.classList.add('border-cyan-500', 'bg-cyan-950/40');
+    document.getElementById('archive-selection-summary').innerText = `Targeting emails older than ${months} months for DuckLake archival.`;
+  }
+}
+
+// Start Archival Job
+async function startLakehouseArchival() {
+  const months = parseInt(document.getElementById('archive-age-months').value) || 0;
+  const category = document.getElementById('archive-category').value;
+  const mboxSource = document.getElementById('archive-mbox-source').value;
+  const uploadWarehouse = document.getElementById('archive-upload-warehouse').checked;
+  const moveDeleteLocal = document.getElementById('archive-move-delete-local').checked;
+
+  if (months <= 0 && !category && !mboxSource) {
+    alert("Please select an age threshold (e.g. > 6 Months) or category to archive.");
+    return;
+  }
+
+  if (moveDeleteLocal) {
+    const confirmed = confirm("WARNING: 'Move & Delete Local Files' is enabled. This will upload messages to DuckLake and physically remove local .mbox files from disk. Do you want to continue?");
+    if (!confirmed) return;
+  }
+
+  const btn = document.getElementById('btn-start-archive');
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>Starting...</span>';
+
+  try {
+    const res = await fetch("{{ url_for('lakehouse.api_archive') }}", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        older_than_months: months,
+        category: category,
+        mbox_path: mboxSource,
+        upload_raw_mbox: uploadWarehouse,
+        move_and_delete_local: moveDeleteLocal,
+      })
+    });
+    const data = await res.json();
+    if (data.success) {
+      alert("DuckLake Archival Job Started!\n" + data.message + "\nTrack progress in the Jobs drawer.");
+      if (typeof toggleJobDrawer === 'function') toggleJobDrawer();
+    } else {
+      alert("Archival failed to start: " + (data.error || "Unknown error"));
+    }
+  } catch (err) {
+    alert("Network error: " + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="fa-solid fa-cloud-arrow-up"></i> <span>Archive to DuckLake</span>';
+  }
+}
+
+// Flush Lakehouse Inlined Buffer
+async function flushLakehouseBuffer() {
+  try {
+    const res = await fetch("{{ url_for('lakehouse.api_flush') }}", { method: "POST" });
+    const data = await res.json();
+    if (data.status === "success" || data.message) {
+      alert("DuckLake Parquet buffer flushed successfully!");
+      window.location.reload();
+    } else {
+      alert("Flush result: " + JSON.stringify(data));
+    }
+  } catch (err) {
+    alert("Error flushing buffer: " + err.message);
+  }
+}
+
+// Inspect Archived Email Detail
+async function viewLakehouseEmail(emailId) {
+  try {
+    const res = await fetch("{{ url_for('lakehouse.lakehouse_page') }}/api/email/" + encodeURIComponent(emailId));
+    const data = await res.json();
+    if (data.status === "success" && data.email) {
+      const em = data.email;
+      document.getElementById('lem-subject').innerText = em.subject || '(No Subject)';
+      document.getElementById('lem-sender').innerText = em.sender || '-';
+      document.getElementById('lem-recipient').innerText = em.recipient || '-';
+      document.getElementById('lem-date').innerText = em.date || '-';
+      document.getElementById('lem-category').innerText = em.category || 'unclassified';
+      document.getElementById('lem-source').innerText = em.mbox_source || '-';
+      document.getElementById('lem-body').innerText = em.clean_body || em.body || '(No content stored in DuckLake record)';
+      document.getElementById('lakehouse-email-modal').classList.remove('hidden');
+    } else {
+      alert("Could not load email detail: " + (data.error || "Not found"));
+    }
+  } catch (err) {
+    alert("Error loading email: " + err.message);
+  }
+}
+
+function closeLakehouseEmailModal() {
+  document.getElementById('lakehouse-email-modal').classList.add('hidden');
+}
+
+// Preview Warehouse File
+async function previewWarehouseFile(filename) {
+  try {
+    const res = await fetch("{{ url_for('lakehouse.api_warehouse_preview') }}?file=" + encodeURIComponent(filename));
+    const data = await res.json();
+    if (data.status === "success") {
+      document.getElementById('wpm-filename').innerText = filename;
+      const previewLines = data.content_preview || [];
+      document.getElementById('wpm-content').innerText = previewLines.join("\n") || "(Empty file)";
+      document.getElementById('warehouse-preview-modal').classList.remove('hidden');
+    } else {
+      alert("Preview error: " + (data.error || "Unable to read file"));
+    }
+  } catch (err) {
+    alert("Error: " + err.message);
+  }
+}
+
+function closeWarehousePreviewModal() {
+  document.getElementById('warehouse-preview-modal').classList.add('hidden');
+}
+
+// Delete Warehouse File
+async function deleteWarehouseFile(filename) {
+  if (!confirm(`Are you sure you want to delete raw file '${filename}' from DuckLake Warehouse?`)) return;
+  try {
+    const res = await fetch("{{ url_for('lakehouse.api_warehouse_delete') }}?file=" + encodeURIComponent(filename), {
+      method: "DELETE"
+    });
+    const data = await res.json();
+    if (data.status === "success") {
+      alert("File deleted: " + filename);
+      window.location.reload();
+    } else {
+      alert("Delete failed: " + (data.error || "Unknown error"));
+    }
+  } catch (err) {
+    alert("Error: " + err.message);
+  }
+}
+
+// DuckDB SQL Console Execution
+let lastQueryData = null;
+
+async function executeLakehouseQuery() {
+  const query = document.getElementById('sql-query-input').value.trim();
+  if (!query) return;
+
+  const btn = document.getElementById('btn-run-query');
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>Running...</span>';
+
+  try {
+    const res = await fetch("{{ url_for('lakehouse.api_query') }}", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query: query })
+    });
+    const data = await res.json();
+    lastQueryData = data;
+
+    const resultsBox = document.getElementById('query-results-box');
+    const tableHead = document.getElementById('query-table-head');
+    const tableBody = document.getElementById('query-table-body');
+    const statsBadge = document.getElementById('query-stats-badge');
+
+    resultsBox.classList.remove('hidden');
+
+    if (data.status !== "success" || data.error) {
+      statsBadge.innerText = "Error: " + (data.error || "Unknown query failure");
+      statsBadge.className = "font-mono text-rose-400";
+      tableHead.innerHTML = "";
+      tableBody.innerHTML = `<tr><td class="p-4 text-rose-300 font-mono text-xs">${data.error || "Query failed"}</td></tr>`;
+      return;
+    }
+
+    statsBadge.innerText = `${data.row_count} row(s) returned in ${data.execution_time_ms} ms`;
+    statsBadge.className = "font-mono text-emerald-400";
+
+    // Build Headers
+    let headHtml = "<tr>";
+    (data.columns || []).forEach((c, idx) => {
+      const typeStr = data.types && data.types[idx] ? ` (${data.types[idx]})` : "";
+      headHtml += `<th class="py-2.5 px-3 whitespace-nowrap">${c}<span class="text-[9px] text-slate-500 font-normal">${typeStr}</span></th>`;
+    });
+    headHtml += "</tr>";
+    tableHead.innerHTML = headHtml;
+
+    // Build Body
+    let bodyHtml = "";
+    (data.rows || []).slice(0, 500).forEach(row => {
+      bodyHtml += "<tr class='hover:bg-slate-800/40'>";
+      row.forEach(val => {
+        let displayVal = val === null ? "<span class='text-slate-600 font-mono'>NULL</span>" : String(val);
+        bodyHtml += `<td class="py-2 px-3 font-mono text-[11px] max-w-xs truncate">${displayVal}</td>`;
+      });
+      bodyHtml += "</tr>";
+    });
+    tableBody.innerHTML = bodyHtml || "<tr><td colspan='100' class='py-4 text-center text-slate-500 font-mono'>Query returned 0 rows</td></tr>";
+
+  } catch (err) {
+    alert("Query error: " + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="fa-solid fa-play text-xs"></i> <span>Run SQL Query</span>';
+  }
+}
+
+function loadSampleQuery(preset) {
+  const input = document.getElementById('sql-query-input');
+  if (preset === 'categories') {
+    input.value = "SELECT category, COUNT(*) as count FROM read_parquet('/srv/DuckLake/maildata/*.parquet') GROUP BY category ORDER BY count DESC";
+  } else if (preset === 'marketing') {
+    input.value = "SELECT date, sender, subject FROM maildata_marketing_sales ORDER BY date DESC LIMIT 25";
+  } else if (preset === 'months') {
+    input.value = "SELECT date[:7] as month, COUNT(*) as email_count FROM read_parquet('/srv/DuckLake/maildata/*.parquet') GROUP BY month ORDER BY month DESC";
+  } else if (preset === 'senders') {
+    input.value = "SELECT sender, COUNT(*) as sent_count FROM read_parquet('/srv/DuckLake/maildata/*.parquet') GROUP BY sender ORDER BY sent_count DESC LIMIT 20";
+  } else if (preset === 'threats') {
+    input.value = "SELECT date, sender, subject, scam_type FROM read_parquet('/srv/DuckLake/maildata/*.parquet') WHERE is_suspicious = 1 ORDER BY date DESC LIMIT 25";
+  }
+}
+
+function exportQueryToCsv() {
+  if (!lastQueryData || !lastQueryData.rows || lastQueryData.rows.length === 0) {
+    alert("No query data to export.");
+    return;
+  }
+  const cols = lastQueryData.columns || [];
+  let csv = cols.map(c => `"${c.replace(/"/g, '""')}"`).join(",") + "\n";
+  lastQueryData.rows.forEach(r => {
+    csv += r.map(v => v === null ? "" : `"${String(v).replace(/"/g, '""')}"`).join(",") + "\n";
+  });
+  const blob = new Blob([csv], { type: "text/csv" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `ducklake_query_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// Migrate flat Warehouse file layout to nested folders
+async function migrateWarehouseLayout() {
+  if (!confirm("This will reorganize all legacy flat-named Warehouse files (MailBoxData__...) into the identical nested folder structure (MailBoxData/.../...). Continue?")) return;
+  const btn = document.getElementById('btn-migrate-warehouse');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Migrating...'; }
+  try {
+    const res = await fetch("{{ url_for('lakehouse.api_warehouse_migrate') }}", { method: "POST" });
+    const data = await res.json();
+    if (data.success) {
+      alert("Warehouse layout migration job started!\n" + data.message + "\nTrack progress in the Jobs drawer.");
+      if (typeof toggleJobDrawer === 'function') toggleJobDrawer();
+    } else {
+      alert("Migration failed: " + (data.error || "Unknown error"));
+    }
+  } catch (err) {
+    alert("Network error: " + err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-folder-tree text-[11px]"></i> Fix Flat Paths'; }
+  }
+}
+</script>
+{% endblock %}

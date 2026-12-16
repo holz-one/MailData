@@ -26,7 +26,7 @@ class BaseAgent:
         name: str,
         preferred_model: str = "gemma2:9b",
         fallback_model: str = "qwen2.5:7b",
-        timeout: int = 35,
+        timeout: int = 120,
     ):
         self.name = name
         self.preferred_model = preferred_model
@@ -54,6 +54,7 @@ class BaseAgent:
                     "model": model,
                     "prompt": prompt,
                     "stream": False,
+                    "keep_alive": "30m",
                     "options": {"temperature": temperature},
                 }
                 if format_json:
