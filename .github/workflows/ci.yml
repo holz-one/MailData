@@ -29,6 +29,12 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install .[all,dev]
 
+      - name: Lint with ruff
+        run: ruff check .
+
+      - name: Run tests
+        run: pytest -q
+
       - name: Verify package imports and CLI
         run: |
           python -c "import maildata; print('maildata imported successfully!')"

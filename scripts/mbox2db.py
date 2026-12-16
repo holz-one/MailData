@@ -150,7 +150,7 @@ def main():
 
     if args.web:
         import signal
-        from run_web import maildata, handle_exit
+        from run_web import app, handle_exit
         signal.signal(signal.SIGINT, handle_exit)
         signal.signal(signal.SIGTERM, handle_exit)
         print("Starting MailData web interface...")

@@ -12,3 +12,5 @@ for _name in [n for n in os.environ if n.startswith(("DUCKLAKE_", "ICLOUD_", "GM
 os.environ["MAILDATA_HOME"] = _home.name
 os.environ["MAILDATA_DATABASE"] = "duckdb"
 os.environ["DUCKLAKE_BASE_URL"] = "http://127.0.0.1:9"
+os.environ["EMBEDDING_PROVIDER"] = "none"
+os.environ["FLASK_DEBUG"] = "false"

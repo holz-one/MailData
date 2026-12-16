@@ -25,7 +25,6 @@ It uses the database set in `.env` (`MAILDATA_DATABASE`), so with `ducklake` it 
 * **`--smart-archive` deletes mail from the mail server** unless you add `--keep-on-server` or `--dry-run`.
 * **`--older-than` does nothing.** It is accepted but ignored, so `--smart-archive` also archives and
   deletes newer mail.
-* **`--web` is broken.** Use `maildata web`.
 
 ## Options and what to use instead
 
@@ -37,4 +36,4 @@ It uses the database set in `.env` (`MAILDATA_DATABASE`), so with `ducklake` it 
 | `--smart-archive ID` | Archives up to 50 messages per folder, then deletes them from the server | `maildata archive --account ID` (add `--no-delete` to keep them on the server) |
 | `--index-vectors N` | Creates search embeddings for up to N emails (100 if N is left out) | None on the command line |
 | `--deduplicate` | Removes duplicate emails from the database | None on the command line |
-| `--web` | Broken | `maildata web` |
+| `--web` | Starts the web app | `maildata web` |
