@@ -12,7 +12,7 @@ from typing import Callable, Optional
 
 from maildata.config import BASE_DIR
 from maildata.db import get_db, get_whitelist, is_sender_whitelisted, upsert
-from maildata.warehouse_import import share_new_mail
+from maildata.warehouse_import import read_warehouse_mailbox, share_new_mail
 from maildata.embeddings import generate_ollama_embeddings
 from maildata.migrator import (
     resolve_account_folder,
@@ -441,80 +441,185 @@ def run_smart_archival(
         gc.collect()
 
 
+def _sender_target(target_type: str, target: str) -> str:
+    """The plain address or domain to match. Targets come from stored senders, such as 'Name <a@b.com>'."""
+    if target_type == "sender":
+        address = email.utils.parseaddr(target)[1].lower()
+        return address if re.fullmatch(r"[^\s@]+@[^\s@]+", address) else ""
+    domain = target.strip(" <>@").lower()
+    return domain if re.fullmatch(r"[^\s@<>]+", domain) else ""
+
+
+def _is_from(msg, target_type: str, wanted: str) -> bool:
+    """Exact check of the From header: an IMAP search also finds example.com in example.com.au and in names."""
+    addresses = [a.lower() for _, a in email.utils.getaddresses([str(msg.get("From", ""))]) if "@" in a]
+    if not addresses:
+        return False
+    return (addresses[0] if target_type == "sender" else addresses[0].rpartition("@")[2]) == wanted
+
+
+def _has_copy(mbox_source: str, raw_bytes: bytes) -> bool:
+    """Whether the whole message is in this mailbox file, here or in the Warehouse."""
+    file = BASE_DIR / mbox_source
+    try:
+        data = file.read_bytes() if file.is_file() else read_warehouse_mailbox(mbox_source)
+    except Exception:
+        return False
+    return bool(data) and raw_bytes in data
+
+
+def _save_server_message(con, raw_bytes: bytes, msg, username: str, category: str, stored: dict) -> str | None:
+    """
+    Makes sure the message is in MailData. Returns the path of a new mailbox file, or None if it was
+    already there. Raises if it could not be saved, so that the caller does not delete it.
+    """
+    digest = hashlib.sha256(raw_bytes).hexdigest()[:10]
+    if any(_has_copy(source, raw_bytes) for source in stored.get(digest, ())):
+        return None
+
+    senders = extract_email_addresses(msg.get("From"))
+    recipients = extract_email_addresses(msg.get("To"))
+    date_iso = parse_date_iso(msg.get("Date", "")) or msg.get("Date", "")
+    subject = decode_mime_header(msg.get("Subject", "")) or "(No Subject)"
+    message_id = str(msg.get("Message-ID") or f"gen_{digest}").strip().strip("<>")
+    body = clean_body_from_message(msg)
+
+    folder = resolve_account_folder(recipient=recipients[0], sender=senders[0], mbox_source=username, msg=msg)
+    year, month, day, time_str = resolve_date_path(date_iso)
+    relative = f"{folder}/{year}/{month}/{day}/msg_{time_str}_{digest}.mbox"
+    source = f"MailBoxData/{relative}"
+    write_single_email_mbox(MAILBOX_DATA_DIR / relative, raw_bytes, senders[0], msg.get("Date", ""))
+    if not _has_copy(source, raw_bytes):
+        raise OSError(f"{source} is not complete")
+    upsert(con, "emails", [{
+        "id": hashlib.sha256(f"{source}:{message_id}".encode()).hexdigest()[:32],
+        "mbox_source": source,
+        "date": date_iso,
+        "sender": senders[0],
+        "recipient": recipients[0],
+        "subject": subject,
+        "body": body,
+        "clean_body": clean_email_body(body)[0],
+        "btc_wallets": extract_crypto_wallets(f"{subject}\n{body}"),
+        "category": category,
+        "ai_processed": False,
+        "is_archived": True,
+        "is_suspicious": False,
+        "scam_type": None,
+        "scam_confidence": 0.0,
+        "scam_analysis": None,
+        "message_id": message_id,
+        "in_reply_to": str(msg.get("In-Reply-To", "")).strip().strip("<>") or None,
+        "thread_id": message_id,
+        "thread_depth": 0,
+    }])
+    stored.setdefault(digest, []).append(source)
+    return source
+
+
 def archive_by_target(
-    target_type: str, 
-    target: str, 
-    category: str = "marketing_sales", 
+    target_type: str,
+    target: str,
+    category: str = "marketing_sales",
     delete_from_server: bool = True,
     progress_callback=None
 ) -> dict:
     """
-    Archives emails matching a sender or domain into single-mbox format,
-    updates DuckDB metadata, and purges matching messages from configured IMAP servers.
+    Saves every message from exactly this sender or domain that is on the mail servers, and then
+    removes it there if asked. A message is only removed once a complete copy is confirmed in MailData.
     """
-    from collections import defaultdict
     from maildata.config import get_configured_accounts
-    from maildata.parser import get_cached_mbox
-    
-    if progress_callback:
-        progress_callback(0, 0, f"Querying database for {target_type} '{target}'...")
+    from maildata.imap_client import IMAPSyncClient
 
-    con = get_db(read_only=True)
+    if target_type not in ("sender", "domain"):
+        return {"success": False, "message": "Invalid target type"}
+    wanted = _sender_target(target_type, target)
+    if not wanted:
+        return {"success": False, "message": f"Not a valid {target_type}"}
+    accounts = get_configured_accounts()
+    if not accounts:
+        return {"success": False, "message": "No mail accounts are configured."}
+
+    saved, present, deleted, failed = [], 0, 0, 0
+    problems = []
+    quoted = wanted.replace("\\", "\\\\").replace('"', '\\"')
+    con = get_db(read_only=False)
     try:
-        if target_type == "sender":
-            rows = con.execute("SELECT id, mbox_source FROM emails WHERE sender = ?;", [target]).fetchall()
-        elif target_type == "domain":
-            rows = con.execute("SELECT id, mbox_source FROM emails WHERE LOWER(SPLIT_PART(sender, '@', 2)) = ?;", [target.lower()]).fetchall()
-        else:
-            return {"success": False, "message": "Invalid target type"}
-    finally:
-        con.close()
-        del con
-        gc.collect()
+        # Files are named after the start of the message's SHA-256
+        stored = {}
+        for (source,) in con.execute("SELECT DISTINCT mbox_source FROM emails WHERE sender ILIKE ?", [f"%{wanted}%"]).fetchall():
+            if match := re.search(r"_([0-9a-f]{10})[0-9a-f]*\.mbox$", source or ""):
+                stored.setdefault(match[1], []).append(source)
 
-    if not rows:
-        return {"success": False, "message": f"No emails found for {target_type} '{target}'"}
-
-    total_matches = len(rows)
-    if progress_callback:
-        progress_callback(0, total_matches, f"Found {total_matches} email(s) to archive...")
-
-    archived_ids = []
-    # Purge matching messages from mail servers if present
-    server_deleted = 0
-    if delete_from_server:
-        if progress_callback:
-            progress_callback(0, total_matches, f"Connecting to mail server to purge '{target}'...")
-
-        accounts = get_configured_accounts()
         for acc in accounts:
+            name = acc.get("name") or acc.get("username")
+            if progress_callback:
+                progress_callback(0, 0, f"Connecting to {name}...")
+            client = IMAPSyncClient(acc)
             try:
-                context = ssl.create_default_context()
-                mail = imaplib.IMAP4_SSL(acc["host"], acc.get("port", 993), ssl_context=context)
-                mail.login(acc["username"], acc["password"])
-                for folder in acc.get("folders", ["INBOX", "Junk"]):
-                    status, _ = mail.select(f'"{folder}"', readonly=False)
+                ok, reason = client.connect()
+                if not ok:
+                    problems.append(f"{name}: {reason}")
+                    continue
+                for folder in acc.get("folders") or ["INBOX", "Junk"]:
+                    status, _ = client.client.select(f'"{folder}"', readonly=not delete_from_server)
                     if status != "OK":
-                        status, _ = mail.select(folder, readonly=False)
+                        status, _ = client.client.select(folder, readonly=not delete_from_server)
                         if status != "OK":
                             continue
+                    status, found = client.client.uid("SEARCH", None, f'FROM "{quoted}"')
+                    if status != "OK":
+                        problems.append(f"{name}: could not search {folder}")
+                        continue
+                    uids = (found[0] or b"").decode().split() if found else []
+                    for n, uid in enumerate(uids, 1):
+                        try:
+                            status, data = client.client.uid("FETCH", uid, "(BODY.PEEK[])")
+                            raw_bytes = next((p[1] for p in data or [] if isinstance(p, tuple)), None)
+                            if status != "OK" or not raw_bytes:
+                                raise OSError("the server did not send the message")
+                            msg = email.message_from_bytes(raw_bytes)
+                            if not _is_from(msg, target_type, wanted):
+                                continue
+                            source = _save_server_message(con, raw_bytes, msg, acc.get("username", ""), category, stored)
+                            if source:
+                                saved.append(source)
+                            else:
+                                present += 1
+                            if delete_from_server and client.delete_uid(uid):
+                                deleted += 1
+                        except (imaplib.IMAP4.abort, ConnectionError, ssl.SSLError):
+                            raise
+                        except Exception as exc:
+                            failed += 1
+                            print(f"Not archived, left on the server ({name}, {folder}, UID {uid}): {exc}")
+                        if progress_callback:
+                            progress_callback(n, len(uids), f"{name} / {folder}: checked {n} of {len(uids)}")
+            except Exception as exc:
+                problems.append(f"{name}: {exc}")
+            finally:
+                client.disconnect()
+    finally:
+        con.close()
+        shared = share_new_mail(saved)
 
-                    search_query = f'FROM "{target}"'
-                    status, search_res = mail.search(None, search_query)
-                    if status == "OK" and search_res[0]:
-                        mids = search_res[0].split()
-                        for mid in mids:
-                            mail.store(mid, "+FLAGS", "\\Deleted")
-                        mail.expunge()
-                        server_deleted += len(mids)
-                mail.close()
-                mail.logout()
-            except Exception as imap_err:
-                print(f"Server cleanup notice ({acc.get('name')}): {imap_err}")
-
+    message = f"Saved {len(saved)} new email(s) from the mail server; {present} were already in MailData."
+    if delete_from_server:
+        message += f" Removed {deleted} from the mail server."
+        if left := len(saved) + present - deleted:
+            message += f" The server did not confirm removing {left}."
+    if failed:
+        message += f" {failed} could not be archived and were left on the server."
+    if problems:
+        message += " Problems: " + "; ".join(problems)
+    message += shared
+    if len(problems) >= len(accounts) and not saved and not present:
+        return {"success": False, "message": message}
     return {
         "success": True,
-        "total_archived": len(rows),
-        "server_deleted": server_deleted,
-        "message": f"Archived {len(rows)} matching email(s) and deleted {server_deleted} from mail server."
+        "total_archived": len(saved),
+        "already_stored": present,
+        "server_deleted": deleted,
+        "failed": failed,
+        "message": message,
     }
