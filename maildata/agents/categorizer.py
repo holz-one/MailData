@@ -8,7 +8,7 @@ import logging
 import re
 from typing import Optional, Dict, Any, List, Callable
 from maildata.agents.base import BaseAgent
-from maildata.db import get_db, is_sender_whitelisted
+from maildata.db import get_db, is_sender_whitelisted, update_rows
 from maildata.scam_detector import get_cached_whitelist
 
 logger = logging.getLogger("maildata.agents.categorizer")
@@ -229,7 +229,7 @@ Return ONLY a valid JSON object:
                     )
 
             # Write batch updates to DuckDB
-            con.executemany("UPDATE emails SET category = ? WHERE id = ?;", updates)
+            update_rows(con, "emails", [{"id": eid, "category": cat} for cat, eid in updates])
 
             return {
                 "processed": total,

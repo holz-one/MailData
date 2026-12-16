@@ -2,8 +2,11 @@
 Imports local mailboxes, with their attachments extracted, into the DuckLake Warehouse.
 
 Local:      MailBoxData/<user>_AT_<domain>/<YYYY>/<MM>/<DD>/<file>.mbox
-Warehouse:  <email>/<YYYY>/<MM>/<DD>/<file>.mbox
-            <email>/<YYYY>/<MM>/<DD>/<file>/<attachment>
+Warehouse:  MailBoxData/<email>/<YYYY>/<MM>/<DD>/<file>.mbox
+            MailBoxData/<email>/<YYYY>/<MM>/<DD>/<file>/<attachment>
+
+MailBoxData is a top-level Warehouse folder, /srv/Warehouse/MailBoxData. The server has to be told
+that it belongs to this project, with storage.project_folders in its server.yaml.
 
 Files are sent in batches, and each one counts as imported only once the server has
 returned a matching SHA-256. A small local database remembers what was imported, so an
@@ -13,6 +16,7 @@ interrupted import carries on where it stopped.
 import email
 import hashlib
 import io
+import logging
 import os
 import re
 import sqlite3
@@ -25,6 +29,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from maildata.config import (
     BASE_DIR,
+    DATABASE,
     DATABASES_DIR,
     DUCKLAKE_BASE_URL,
     DUCKLAKE_PROJECT,
@@ -34,6 +39,8 @@ from maildata.config import (
 from maildata.db import get_db
 from maildata.migrator import sanitize_folder_name
 from maildata.parser import extract_attachments
+
+logger = logging.getLogger("maildata.warehouse_import")
 
 MAIL_ROOT = "MailBoxData"
 MANIFEST = DATABASES_DIR / "warehouse_import.sqlite3"
@@ -66,7 +73,7 @@ def account_email(folder: str) -> str:
 def warehouse_path(mbox_source: str) -> Optional[str]:
     """Where a local mailbox file lives in the Warehouse, or None if it isn't in the MailBoxData layout."""
     match = _LOCAL_PATH.match(str(mbox_source or ""))
-    return f"{account_email(match[1])}/{match[2]}" if match else None
+    return f"{MAIL_ROOT}/{account_email(match[1])}/{match[2]}" if match else None
 
 
 def safe_attachment_name(name: str, taken: Iterable[str] = ()) -> str:
@@ -139,7 +146,7 @@ def _indexed_sources() -> set:
 # ---------------------------------------------------------------------------
 class Manifest:
     def __init__(self, path: Optional[Path] = None, target: Optional[str] = None):
-        self.target = target or f"{DUCKLAKE_BASE_URL}/{DUCKLAKE_PROJECT}"
+        self.target = target or f"{DUCKLAKE_BASE_URL}/{DUCKLAKE_PROJECT}/{MAIL_ROOT}"
         self.db = sqlite3.connect(path or MANIFEST)
         self.db.executescript(
             """
@@ -228,6 +235,22 @@ def _send(client, members: Dict[str, bytes], attempts: int = 3) -> Dict[str, Any
     raise WarehouseImportError(reason)
 
 
+def _check_destination(client) -> None:
+    """Stops unless the server keeps MailBoxData as this project's own top-level folder."""
+    details = client.get_project_details(files_limit=0)
+    if "project" not in details:
+        created = client.create_project(DUCKLAKE_PROJECT, "MailData")
+        details = client.get_project_details(files_limit=0) if created.get("status") == "success" else details
+    if "project" not in details:
+        raise WarehouseImportError(str(details.get("error") or details))
+    if MAIL_ROOT not in (details["project"].get("folders") or []):
+        raise WarehouseImportError(
+            f"The server at {DUCKLAKE_BASE_URL} does not give the folder {MAIL_ROOT} to project '{DUCKLAKE_PROJECT}'. "
+            f"Update DuckLakeHouse, set storage.project_folders to {{{DUCKLAKE_PROJECT}: [{MAIL_ROOT}]}} in its "
+            "server.yaml, and restart it."
+        )
+
+
 def import_files(
     paths: List[str],
     delete_local: bool = False,
@@ -243,6 +266,8 @@ def import_files(
     locally without the server confirming the content in this same run.
     """
     client = client or get_ducklake_client(timeout=300)
+    if paths:
+        _check_destination(client)
     own_manifest = manifest is None
     manifest = manifest or Manifest()
     totals = {"mailboxes": 0, "attachments": 0, "bytes": 0, "skipped": 0, "deleted_local": 0}
@@ -304,6 +329,21 @@ def import_files(
         if own_manifest:
             manifest.__exit__()
     return {"status": "success" if not errors else "partial", **totals, "errors": errors}
+
+
+def share_new_mail(paths: List[str]) -> None:
+    """
+    With a shared database, sends mail that was just stored here to the Warehouse, so other users can open it.
+    A failure is only logged: the mail is safe locally, and the next `maildata warehouse-import` sends it.
+    """
+    if DATABASE != "ducklake" or not paths:
+        return
+    try:
+        problems = import_files(paths)["errors"]
+    except Exception as exc:
+        problems = {"import stopped": str(exc)}
+    if problems:
+        logger.warning("New mail not sent to the Warehouse yet: %s", problems)
 
 
 def _delete_local(path: str):

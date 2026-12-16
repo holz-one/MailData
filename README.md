@@ -224,14 +224,44 @@ maildata warehouse-import                                    # everything
 ```
 
 ```
-me@example.com/2024/03/05/msg_111721_713cb5f1bc.mbox         # the message, byte for byte
-me@example.com/2024/03/05/msg_111721_713cb5f1bc/invoice.pdf  # its attachments
+/srv/Warehouse/MailBoxData/me@example.com/2024/03/05/msg_111721_713cb5f1bc.mbox         # the message, byte for byte
+/srv/Warehouse/MailBoxData/me@example.com/2024/03/05/msg_111721_713cb5f1bc/invoice.pdf  # its attachments
 ```
 
 * Safe to interrupt: run it again to continue. A file counts as imported once the server returns a matching SHA-256.
 * Exact copies of a message are left out, except those the local database refers to. `--all-copies` imports them too.
 * `--delete-local` moves instead of copying. MailData then reads those messages from the Warehouse, which holds the only copy, so back it up.
-* Needs a DuckLakeHouse server that accepts `POST /projects/<id>/files`.
+* The DuckLakeHouse server must give the folder to this project, in its `server.yaml`:
+  ```yaml
+  storage:
+    project_folders:
+      maildata: [MailBoxData]
+  ```
+  The import stops before sending anything if it doesn't.
+
+---
+
+## One User or More: DuckDB and DuckLake
+
+`MAILDATA_DATABASE` in `.env` chooses the database. Everything in the app works with both.
+
+| | `duckdb` (default) | `ducklake` |
+|---|---|---|
+| For | one user on one computer | any number of users and computers |
+| Where | `databases/emails.duckdb` | project `maildata_db` in DuckLakeHouse, over https |
+| Mail files | `MailBoxData/` | newly synced mail is also sent to the Warehouse, so everyone can open it |
+
+```bash
+maildata move-to-ducklake        # import all mail, copy the database, compare it by checksum, then switch
+maildata database                # show which database is used
+maildata database use duckdb     # go back to the local file, which is never deleted
+```
+
+* Stop the web app before `move-to-ducklake`, and start it again afterwards.
+* Each further user needs MailData with `MAILDATA_DATABASE=ducklake`, `DUCKLAKE_BASE_URL` and an own `DUCKLAKE_API_KEY`.
+* All users share the same mail, tags and whitelist. There are no private mailboxes.
+* Changes made in DuckLake are not copied back to the local file.
+* In code, get a connection from `get_db()`, and write with `upsert()` and `update_rows()` from `maildata/db.py`. DuckLake has no primary keys, `INSERT OR REPLACE`, temporary tables or transactions across calls.
 
 ---
 
@@ -328,6 +358,7 @@ Edit `.env` to configure your settings:
 ```ini
 # Database Path
 DUCKDB_PATH=databases/emails.duckdb
+MAILDATA_DATABASE=duckdb             # or ducklake
 
 # Local Ollama AI Settings
 OLLAMA_HOST=http://localhost:11434

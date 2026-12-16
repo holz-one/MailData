@@ -57,6 +57,7 @@ MailData/
 │   ├── cli.py                   # `maildata` unified CLI (web, stats, ai-rescan, postgres, archive, oauth)
 │   ├── config.py                # Paths (BASE_DIR, DB_FILE), .env loading, accounts.json, get_ducklake_client()
 │   ├── db.py                    # DuckDB schema (init_db), queries, whitelist rules, nanobind exit hook
+│   ├── lake_db.py               # DuckLake connection over HTTPS, copy of the local database, switching
 │   ├── job_queue.py             # Sequential JobQueue singleton (prevents DuckDB writer locks)
 │   ├── parser.py / migrator.py  # RFC822/mbox parsing & MailBoxData/<acct>/YYYY/MM/DD/ writer
 │   ├── imap_client.py / oauth.py# SSL IMAP sync & OAuth2 device flow
@@ -78,7 +79,8 @@ MailData/
 
 - **Single-Writer DuckDB Safety**: Execute **all** long-running writes (IMAP sync, server purge, AI scans, deduplication, DuckLake archival) sequentially via `maildata.job_queue.job_queue.enqueue(name=..., func=..., job_type=...)` with `progress_callback(processed, total, step)`. Always close `get_db()` connections in `try/finally`.
 - **AI Agent Boundaries**: `BaseAgent` defaults to `gemma2:9b` -> `qwen2.5:7b` (`OLLAMA_HOST`). Consult `email_whitelist` before flagging threats (`*mahdilaw.com` -> `legal`), maintain strict `work`/`legal` and `banking`/`finance` separation, keep `ThreadInsightsAgent` opt-in, and skip promotional categories (`marketing_sales`, `newsletters`, `subscriptions`, `spam`, `scam_fraud`).
-- **DuckLake Storage Rules**: Partition structured metadata into category-named Parquet tables via `sanitize_category_table(category)` (never monolithic `maildata_emails`); cross-category SQL uses `emails_source()` (a union over `silver.<project>.<category>`). Raw mail goes to the Warehouse only through `maildata/warehouse_import.py`, as `<email>/YYYY/MM/DD/msg_*.mbox` with attachments in `msg_*/`.
+- **DuckLake Storage Rules**: Partition structured metadata into category-named Parquet tables via `sanitize_category_table(category)` (never monolithic `maildata_emails`); cross-category SQL uses `emails_source()` (a union over `silver.<project>.<category>`). Raw mail goes to the Warehouse only through `maildata/warehouse_import.py`, as `MailBoxData/<email>/YYYY/MM/DD/msg_*.mbox` with attachments in `msg_*/`.
+- **Two Databases**: `MAILDATA_DATABASE` selects local DuckDB or shared DuckLake (`maildata/lake_db.py`). SQL must work in both: connect with `get_db()`, write with `upsert()`/`update_rows()`, define columns only in `db.TABLES`, and avoid `INSERT OR REPLACE`, temp tables and multi-call transactions. Run `tests/test_databases.py`.
 - **Zero-Trust Email Rendering**: Never inject raw untrusted HTML into templates; serve sanitized bodies via `/emails/<id>/html` (`maildata/security.py`), gate external URLs through `/security/link-gate`, and sanitize SVG/image attachments.
 - **Formatting**: Snake_case modules/functions, PascalCase classes, standard library + type hints (`Optional`, `Dict`, Python 3.11+ unions), concise docstrings, BSD-3-Clause file headers on new modules.
 

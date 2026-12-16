@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from maildata.config import BASE_DIR
-from maildata.db import get_db, get_whitelist, is_sender_whitelisted
+from maildata.db import get_db, get_whitelist, is_sender_whitelisted, upsert
+from maildata.warehouse_import import share_new_mail
 from maildata.embeddings import generate_ollama_embeddings
 from maildata.migrator import (
     resolve_account_folder,
@@ -335,25 +336,34 @@ def run_smart_archival(
                             """, [clean_msg_id, sender, subject, date_iso])
 
                             # 2. Insert new archived single-mbox record
-                            con.execute("""
-                                INSERT OR REPLACE INTO emails (
-                                    id, mbox_source, date, sender, recipient, subject,
-                                    body, clean_body, btc_wallets, category, ai_processed,
-                                    is_archived, is_suspicious, scam_type, scam_confidence,
-                                    scam_analysis, message_id, in_reply_to, thread_id, thread_depth
-                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, TRUE, ?, ?, ?, ?, ?, ?, ?, 0);
-                            """, [
-                                record_id, rel_mbox_path, date_iso, sender, recipient, subject,
-                                raw_body, clean_body, btc_wallets, cat, is_susp, scam_type,
-                                scam_conf, scam_analysis, clean_msg_id, in_reply_to, clean_msg_id
-                            ])
+                            upsert(con, "emails", [{
+                                "id": record_id,
+                                "mbox_source": rel_mbox_path,
+                                "date": date_iso,
+                                "sender": sender,
+                                "recipient": recipient,
+                                "subject": subject,
+                                "body": raw_body,
+                                "clean_body": clean_body,
+                                "btc_wallets": btc_wallets,
+                                "category": cat,
+                                "ai_processed": True,
+                                "is_archived": True,
+                                "is_suspicious": is_susp,
+                                "scam_type": scam_type,
+                                "scam_confidence": scam_conf,
+                                "scam_analysis": scam_analysis,
+                                "message_id": clean_msg_id,
+                                "in_reply_to": in_reply_to,
+                                "thread_id": clean_msg_id,
+                                "thread_depth": 0,
+                            }])
 
                             # 3. Insert embedding if generated
                             if embedding:
-                                con.execute("""
-                                    INSERT OR REPLACE INTO email_embeddings (email_id, embedding, model)
-                                    VALUES (?, ?, 'embeddinggemma-2');
-                                """, [record_id, embedding])
+                                upsert(con, "email_embeddings", [
+                                    {"email_id": record_id, "embedding": embedding, "model": "embeddinggemma-2"}
+                                ])
                         finally:
                             con.close()
                             del con
@@ -404,6 +414,7 @@ def run_smart_archival(
             f"{'Would delete' if dry_run else 'Deleted'} {total_deleted} message(s) from server mailbox."
         )
 
+        share_new_mail(created_mbox_files)
         return {
             "success": True,
             "dry_run": dry_run,

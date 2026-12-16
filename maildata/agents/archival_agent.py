@@ -20,7 +20,8 @@ from typing import Dict, Any, List, Optional, Callable
 
 from maildata.agents.base import BaseAgent
 from maildata.config import BASE_DIR, get_configured_accounts
-from maildata.db import get_db, save_archival_run, update_server_message_count, is_sender_whitelisted
+from maildata.db import get_db, save_archival_run, update_server_message_count, is_sender_whitelisted, upsert
+from maildata.warehouse_import import share_new_mail
 from maildata.imap_client import IMAPSyncClient
 from maildata.migrator import resolve_account_folder, resolve_date_path, write_single_email_mbox
 from maildata.parser import clean_body_from_message, parse_date_iso
@@ -219,6 +220,7 @@ class ArchivalAgent(BaseAgent):
                         continue
 
                     con = get_db(read_only=False)
+                    stored_files = []
                     folder_archived = 0
 
                     try:
@@ -283,24 +285,29 @@ class ArchivalAgent(BaseAgent):
                                 email_id = f"imap_{uid_str}_{msg_hash}"
                                 thread_id = hashlib.sha256((message_id or email_id).encode()).hexdigest()[:16]
 
-                                con.execute("""
-                                    INSERT OR REPLACE INTO emails (
-                                        id, mbox_source, date, sender, recipient, subject, body, 
-                                        btc_wallets, category, ai_processed, is_suspicious, scam_type,
-                                        scam_confidence, scam_analysis, is_archived, message_id,
-                                        in_reply_to, thread_id, clean_body, thread_depth
-                                    ) VALUES (
-                                        ?, ?, ?, ?, ?, ?, ?, 
-                                        ?, ?, ?, ?, ?,
-                                        ?, ?, ?, ?,
-                                        ?, ?, ?, ?
-                                    );
-                                """, [
-                                    email_id, mbox_source_rel, date_iso, sender, recipient, subject, body_text[:10000],
-                                    [], category, False, False, None,
-                                    0.0, None, True, message_id,
-                                    in_reply_to, thread_id, cleaned_body[:10000], 0
-                                ])
+                                upsert(con, "emails", [{
+                                    "id": email_id,
+                                    "mbox_source": mbox_source_rel,
+                                    "date": date_iso,
+                                    "sender": sender,
+                                    "recipient": recipient,
+                                    "subject": subject,
+                                    "body": body_text[:10000],
+                                    "btc_wallets": [],
+                                    "category": category,
+                                    "ai_processed": False,
+                                    "is_suspicious": False,
+                                    "scam_type": None,
+                                    "scam_confidence": 0.0,
+                                    "scam_analysis": None,
+                                    "is_archived": True,
+                                    "message_id": message_id,
+                                    "in_reply_to": in_reply_to,
+                                    "thread_id": thread_id,
+                                    "clean_body": cleaned_body[:10000],
+                                    "thread_depth": 0,
+                                }])
+                                stored_files.append(mbox_source_rel)
 
                                 folder_archived += 1
                                 total_archived += 1
@@ -336,6 +343,7 @@ class ArchivalAgent(BaseAgent):
 
                     finally:
                         con.close()
+                        share_new_mail(stored_files)
                         del con
                         gc.collect()
 

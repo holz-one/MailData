@@ -16,6 +16,10 @@ class FakeServer:
 
     def __init__(self):
         self.files, self.calls, self.corrupt, self.down = {}, 0, set(), 0
+        self.folders = ["MailBoxData"]
+
+    def get_project_details(self, project_id=None, files_limit=None):
+        return {"project": {"folders": self.folders}}
 
     def upload_warehouse_archive(self, body):
         self.calls += 1
@@ -64,7 +68,7 @@ def server(tmp_path, monkeypatch):
 def test_layout_and_attachments(server):
     original = server.write(f"{DAY}/msg_1.mbox", attachments=[("a.pdf", b"1"), ("A.PDF", b"2")]).read_bytes()
     result = wi.import_mailboxes()
-    base = "me@example.com/2024/03/05/msg_1"
+    base = "MailBoxData/me@example.com/2024/03/05/msg_1"
     assert server.files == {f"{base}.mbox": original, f"{base}/a.pdf": b"1", f"{base}/A (2).PDF": b"2"}
     assert (result["status"], result["mailboxes"], result["attachments"]) == ("success", 1, 2)
 
@@ -138,7 +142,7 @@ def test_one_year_leaves_out_the_same_copies(server):
 def test_local_files_are_deleted_only_when_confirmed(server):
     good = server.write(f"{DAY}/msg_1.mbox")
     bad = server.write("MailBoxData/me_AT_example_com/2023/01/01/msg_2.mbox", body="two")
-    server.corrupt = {"me@example.com/2023/01/01/msg_2.mbox"}
+    server.corrupt = {"MailBoxData/me@example.com/2023/01/01/msg_2.mbox"}
     result = wi.import_mailboxes(delete_local=True)
     assert bad.exists() and not good.exists() and not good.parent.exists()
     assert result["status"] == "partial" and list(result["errors"]) == ["MailBoxData/me_AT_example_com/2023/01/01/msg_2.mbox"]
@@ -168,3 +172,22 @@ def test_dry_run_sends_nothing(server):
     result = wi.import_mailboxes(dry_run=True)
     assert (result["mailboxes"], result["attachments"], server.calls) == (1, 1, 0)
     assert wi.import_mailboxes()["mailboxes"] == 1
+
+
+def test_stops_when_the_server_would_put_the_mail_elsewhere(server):
+    server.write(f"{DAY}/msg_1.mbox")
+    server.folders = []
+    with pytest.raises(wi.WarehouseImportError, match="project_folders"):
+        wi.import_mailboxes()
+    assert not server.files
+
+
+def test_new_mail_is_shared_only_with_a_shared_database(server, monkeypatch):
+    server.write(f"{DAY}/msg_1.mbox")
+    wi.share_new_mail([f"{DAY}/msg_1.mbox"])
+    assert not server.files
+    monkeypatch.setattr(wi, "DATABASE", "ducklake")
+    wi.share_new_mail([f"{DAY}/msg_1.mbox"])
+    assert list(server.files) == ["MailBoxData/me@example.com/2024/03/05/msg_1.mbox"]
+    server.folders = []
+    wi.share_new_mail([f"{DAY}/msg_1.mbox"])  # a problem must not undo the sync that stored the mail
