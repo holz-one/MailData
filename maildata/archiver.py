@@ -414,7 +414,7 @@ def run_smart_archival(
             f"{'Would delete' if dry_run else 'Deleted'} {total_deleted} message(s) from server mailbox."
         )
 
-        share_new_mail(created_mbox_files)
+        summary_msg += share_new_mail(created_mbox_files)
         return {
             "success": True,
             "dry_run": dry_run,
@@ -428,7 +428,7 @@ def run_smart_archival(
         }
 
     except Exception as e:
-        return {"success": False, "message": f"Archival error: {str(e)}"}
+        return {"success": False, "message": f"Archival error: {str(e)}.{share_new_mail(created_mbox_files)}"}
     finally:
         try:
             mail.close()

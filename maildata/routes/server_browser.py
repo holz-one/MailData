@@ -422,11 +422,11 @@ def execute_server_archive(
     finally:
         con.close()
         client.disconnect()
-        share_new_mail(stored_files)
+        shared = share_new_mail(stored_files)
 
     summary_msg = f"Successfully archived {archived_count} email(s) into single-mbox store" + (
         f" and purged {deleted_count} from mail server." if delete_from_server else "."
-    )
+    ) + shared
     if progress_callback:
         progress_callback(total, total, summary_msg)
 

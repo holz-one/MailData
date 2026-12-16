@@ -127,6 +127,7 @@ class ArchivalAgent(BaseAgent):
         by_domain_counts: Dict[str, int] = {}
         by_folder_counts: Dict[str, int] = {}
         processed_uids: List[str] = []
+        shared = ""
 
         filter_type = "bulk"
         if months and domains:
@@ -343,7 +344,7 @@ class ArchivalAgent(BaseAgent):
 
                     finally:
                         con.close()
-                        share_new_mail(stored_files)
+                        shared = share_new_mail(stored_files) or shared
                         del con
                         gc.collect()
 
@@ -397,5 +398,6 @@ class ArchivalAgent(BaseAgent):
                 f"{'[DRY RUN] Would archive' if dry_run else 'Archived'} {total_archived} email(s) "
                 f"matching criteria '{criteria_str}' into single-mbox store"
                 + (f" and purged {total_deleted} message(s) from server." if delete_from_server else ".")
+                + shared
             ),
         }

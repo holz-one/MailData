@@ -182,6 +182,9 @@ class IMAPSyncClient:
             if not ok:
                 return 0, msg
 
+        from maildata.warehouse_import import share_new_mail
+
+        stored_files = []
         try:
             status, count = self.client.select(f'"{folder}"', readonly=True)
             if status != "OK":
@@ -201,7 +204,6 @@ class IMAPSyncClient:
 
             con = get_db(read_only=False)
             inserted_count = 0
-            stored_files = []
             from maildata.archiver import (
                 resolve_account_folder,
                 resolve_date_path,
@@ -209,7 +211,6 @@ class IMAPSyncClient:
                 MAILBOX_DATA_DIR,
             )
             from maildata.threading_engine import clean_email_body
-            from maildata.warehouse_import import share_new_mail
             import hashlib
 
             for mid in target_ids:
@@ -278,7 +279,7 @@ class IMAPSyncClient:
                     print(f"Error inserting email {record_id}: {insert_err}")
 
             con.close()
-            share_new_mail(stored_files)
+            shared = share_new_mail(stored_files)
 
             # Update account metadata
             self.account["last_synced_at"] = datetime.now()
@@ -286,8 +287,8 @@ class IMAPSyncClient:
             self.account["status"] = "synced"
             save_account_record(self.account)
 
-            return inserted_count, f"Successfully synced {inserted_count} messages from {folder}"
+            return inserted_count, f"Successfully synced {inserted_count} messages from {folder}.{shared}"
         except Exception as e:
-            return 0, f"Sync error: {str(e)}"
+            return 0, f"Sync error: {str(e)}.{share_new_mail(stored_files)}"
         finally:
             self.disconnect()

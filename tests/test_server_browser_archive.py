@@ -2,8 +2,20 @@ import time
 from unittest.mock import MagicMock, patch
 import pytest
 from maildata import create_app
-from maildata.config import get_configured_accounts
+from maildata import config
 from maildata.job_queue import job_queue
+
+
+@pytest.fixture
+def account(monkeypatch):
+    acc = {"id": "test_acc", "name": "Test", "username": "me@domain.com", "password": "secret", "host": "imap.invalid"}
+    monkeypatch.setattr("maildata.routes.server_browser.get_configured_accounts", lambda: [acc])
+    return acc
+
+
+def test_only_the_temporary_folder_is_used():
+    assert "maildata-tests-" in str(config.BASE_DIR) and "maildata-tests-" in config.DB_FILE
+    assert config.get_configured_accounts() == []
 
 
 def test_server_browser_page_renders():
@@ -19,10 +31,9 @@ def test_server_browser_page_renders():
             assert "Archive &amp; Purge Selected" in html or "Archive & Purge Selected" in html
 
 
-def test_archive_server_messages_enqueues_job():
+def test_archive_server_messages_enqueues_job(account):
     app = create_app()
-    accounts = get_configured_accounts()
-    acc_id = accounts[0]["id"] if accounts else "test_acc"
+    acc_id = account["id"]
 
     with app.test_client() as client:
         # Missing payload

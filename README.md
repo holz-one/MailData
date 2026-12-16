@@ -261,6 +261,7 @@ maildata database use duckdb     # go back to the local file, which is never del
 * Each further user needs MailData with `MAILDATA_DATABASE=ducklake`, `DUCKLAKE_BASE_URL` and an own `DUCKLAKE_API_KEY`.
 * All users share the same mail, tags and whitelist. There are no private mailboxes.
 * Changes made in DuckLake are not copied back to the local file.
+* If new mail can't be sent to the Warehouse, it stays safe in the local `MailBoxData/` and is sent the next time mail is fetched, or with `maildata warehouse-import`.
 * In code, get a connection from `get_db()`, and write with `upsert()` and `update_rows()` from `maildata/db.py`. DuckLake has no primary keys, `INSERT OR REPLACE`, temporary tables or transactions across calls.
 
 ---
