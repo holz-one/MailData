@@ -18,7 +18,7 @@ logger = logging.getLogger("maildata.ducklake_service")
 
 RAW_FILES_SHOWN = 500  # the Warehouse can hold many thousands
 EMAIL_COLUMNS = (
-    "id", "date", "sender", "recipient", "subject", "category", "thread_id",
+    "id", "message_id", "date", "sender", "recipient", "subject", "category", "thread_id",
     "mbox_source", "is_suspicious", "archived_at", "clean_body", "scam_type",
 )
 
@@ -244,6 +244,32 @@ def delete_warehouse_raw_file(remote_filename: str) -> Dict[str, Any]:
     return client.delete_warehouse_file(remote_filename)
 
 
+def _not_archived(client, source: str, records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    The records that no category table holds yet. A message counts as archived if its id is there, or
+    its Message-ID from the same mailbox file (a new import can give a message another id).
+    """
+    ids = [r["id"] for r in records]
+    message_ids = sorted({r["message_id"] for r in records if r["message_id"]})
+    where = f"id IN ({', '.join('?' * len(ids))})"
+    if message_ids:
+        where += f" OR message_id IN ({', '.join('?' * len(message_ids))})"
+    res = client.query(
+        f"SELECT DISTINCT id, message_id, mbox_source FROM {source} WHERE {where}",
+        params=ids + message_ids,
+    )
+    if res.status != "success" or res.truncated:
+        raise RuntimeError(
+            f"Nothing more was archived: could not check what DuckLake already holds: {res.error or 'too many matches'}"
+        )
+    stored_ids = {row[0] for row in res.rows}
+    stored_messages = {(row[1], row[2]) for row in res.rows if row[1]}
+    return [
+        r for r in records
+        if r["id"] not in stored_ids and (r["message_id"], r["mbox_source"]) not in stored_messages
+    ]
+
+
 def archive_emails_to_ducklake(
     email_ids: Optional[List[str]] = None,
     older_than_months: Optional[int] = None,
@@ -257,6 +283,7 @@ def archive_emails_to_ducklake(
 ) -> Dict[str, Any]:
     """
     Archives emails and/or .mbox files from local storage to DuckLake Lakehouse & Warehouse.
+    Messages that are already in a category table, even under another category, are not added again.
 
     Args:
         email_ids: Specific list of email IDs to archive.
@@ -365,20 +392,30 @@ def archive_emails_to_ducklake(
 
     # Write records into their respective category tables on DuckLake
     archived_count = 0
+    skipped_count = 0
+    details = client.get_project_details(files_limit=0)
+    if not isinstance((details.get("project") or {}).get("tables"), list):
+        # Without the list of tables every message would look new
+        raise RuntimeError(f"Nothing was archived: could not read DuckLake's tables: {details.get('error', 'unknown error')}")
+    stored_emails = emails_source(details["project"]["tables"])
     for cat_table, cat_records in records_by_category.items():
         for i in range(0, len(cat_records), batch_size):
             chunk = cat_records[i : i + batch_size]
-            res = client.write_table(cat_table, chunk, mode="append")
-            if res.get("status") != "success":
-                logger.error("DuckLake write_table error for '%s': %s", cat_table, res)
-                raise RuntimeError(f"DuckLake write for '{cat_table}' failed: {res.get('error', 'unknown error')}")
+            new = _not_archived(client, stored_emails, chunk)
+            if new:
+                res = client.write_table(cat_table, new, mode="append")
+                if res.get("status") != "success":
+                    logger.error("DuckLake write_table error for '%s': %s", cat_table, res)
+                    raise RuntimeError(f"DuckLake write for '{cat_table}' failed: {res.get('error', 'unknown error')}")
 
-            archived_count += len(chunk)
+            archived_count += len(new)
+            skipped_count += len(chunk) - len(new)
             if progress_callback:
                 progress_callback(
-                    archived_count,
+                    archived_count + skipped_count,
                     total_emails,
-                    f"Archived {archived_count}/{total_emails} emails into DuckLake table '{cat_table}'...",
+                    f"Archived {archived_count}/{total_emails} emails into DuckLake table '{cat_table}' "
+                    f"({skipped_count} already there)...",
                 )
 
         # Flush inlined small records buffer for this category table
@@ -395,7 +432,7 @@ def archive_emails_to_ducklake(
         total_sources = len(unique_mbox_sources)
         if progress_callback:
             progress_callback(
-                archived_count,
+                archived_count + skipped_count,
                 total_emails,
                 f"Uploading {total_sources} raw .mbox files to DuckLake Warehouse...",
             )
@@ -404,13 +441,13 @@ def archive_emails_to_ducklake(
             imported = import_files(
                 sorted(unique_mbox_sources),
                 delete_local=move_and_delete_local,
-                progress=lambda done, total, msg: progress_callback and progress_callback(archived_count, total_emails, msg),
+                progress=lambda done, total, msg: progress_callback and progress_callback(archived_count + skipped_count, total_emails, msg),
             )
             uploaded_files_count = imported["mailboxes"] + imported["skipped"]
             deleted_files_count = imported["deleted_local"]
             file_errors = imported["errors"]
         except WarehouseImportError as exc:
-            # The rows above are already stored, so finish here rather than have a retry store them twice
+            # The rows above are already stored, so still mark them as archived
             file_errors = {"import stopped": str(exc)}
 
     # 3. Update local DuckDB
@@ -432,6 +469,8 @@ def archive_emails_to_ducklake(
         con_write.close()
 
     summary_msg = f"Successfully moved {archived_count} email(s) and {uploaded_files_count} raw file(s) to DuckLake."
+    if skipped_count:
+        summary_msg += f" {skipped_count} email(s) were already archived and were not added again."
     if file_errors:
         logger.error("Mailbox files not imported: %s", file_errors)
         summary_msg += f" {len(file_errors)} mailbox file(s) had problems: see the log."
@@ -441,6 +480,7 @@ def archive_emails_to_ducklake(
     return {
         "status": "success",
         "archived_count": archived_count,
+        "already_archived_count": skipped_count,
         "uploaded_files_count": uploaded_files_count,
         "deleted_local_files_count": deleted_files_count,
         "file_errors": file_errors,
