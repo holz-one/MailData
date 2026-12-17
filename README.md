@@ -482,7 +482,7 @@ The **Server Email Browser** provides a zero-latency, direct IMAP interface for 
   * **Archival Agent Modal:** Launch the background Archival Agent with custom filters and real-time job drawer progress.
 * **Emails Browser (`/emails`):** Wide-layout table with natural text wrapping and zero scrollbars. Features:
   * Checkbox column with master "Select All" header toggle and floating batch selection toolbar.
-  * **Archive to DuckLake:** 1-click batch archival of selected emails directly to the remote DuckLake Lakehouse with optional raw `.mbox` upload and local file deletion.
+  * **Archive to DuckLake:** 1-click batch archival of selected emails directly to the remote DuckLake Lakehouse with optional raw `.mbox` upload and local file deletion. Messages that are already archived are skipped, even if their category has changed since, so archiving twice doesn't repeat them.
   * Filter by Category (`work`, `legal`, `banking`, `finance`, etc.), Search query, Date, Mailbox, or Crypto Wallets.
   * Status tabs for All vs. Threats.
   * **View Button (`<i class="fa-regular fa-envelope-open"></i> View`):** Opens full message viewer.
