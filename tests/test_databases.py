@@ -143,6 +143,23 @@ def test_app_functions(database):
     assert len(db.get_whitelist()) == rules and db.normalize_categories_in_db()["success"]
 
 
+def test_pages_of_a_search(database, lake):
+    con = db.get_db()
+    db.upsert(con, "emails", [mail(str(i), date=f"2024-03-0{i}", body="Invoice") for i in range(1, 6)] + [mail("6")])
+    con.close()
+    pages = [db.get_emails(search="invoice", limit=2, offset=n) for n in (0, 2, 4, 6)]
+    assert [[m["id"] for m in page] for page, _ in pages] == [["5", "4"], ["3", "2"], ["1"], []]
+    assert [total for _, total in pages] == [5] * 4
+    assert "total" not in pages[0][0][0] and pages[0][0][0]["body_snippet"] == "Invoice"
+    assert db.get_emails(search="nothing like this") == ([], 0)
+    assert db.get_emails(limit=1)[1] == 6
+
+    if database == "ducklake":
+        lake.queries.clear()
+        db.get_emails(search="invoice")
+        assert len(lake.queries) == 1  # each one reads every body
+
+
 def test_vector_search(database, monkeypatch):
     con = db.get_db()
     db.upsert(con, "emails", [mail("1"), mail("2")])

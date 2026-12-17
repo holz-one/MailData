@@ -382,22 +382,32 @@ def get_emails(
 
         where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
 
-        # Total count for pagination
-        count_query = f"SELECT COUNT(*) FROM emails {where_clause}"
-        total = con.execute(count_query, params).fetchone()[0]
-
-        # Fetch records
-        query = f"""
-            SELECT id, mbox_source, date, sender, recipient, subject, 
+        columns = """id, mbox_source, date, sender, recipient, subject, 
                    SUBSTRING(COALESCE(clean_body, body), 1, 400) as body_snippet, btc_wallets, category, ai_processed,
                    is_archived, is_suspicious, scam_type, scam_confidence, scam_analysis,
-                   thread_id, thread_depth, message_id, in_reply_to
-            FROM emails
-            {where_clause}
-            ORDER BY date DESC
-            LIMIT ? OFFSET ?
-        """
-        records = con.execute(query, params + [limit, offset]).fetchall()
+                   thread_id, thread_depth, message_id, in_reply_to"""
+        count_query = f"SELECT COUNT(*) FROM emails {where_clause}"
+        if search:
+            # A text search reads every body, so the matches are found once, for both the total and the page
+            records = con.execute(f"""
+                WITH matches AS MATERIALIZED (SELECT id, date FROM emails {where_clause}),
+                     page AS MATERIALIZED (SELECT id FROM matches ORDER BY date DESC LIMIT ? OFFSET ?)
+                SELECT {columns}, (SELECT COUNT(*) FROM matches) as total
+                FROM emails
+                WHERE id IN (SELECT id FROM page)
+                ORDER BY date DESC
+            """, params + [limit, offset]).fetchall()
+            if records:
+                total = records[0][-1]
+            else:
+                # A page past the last one has no row to carry the total
+                total = con.execute(count_query, params).fetchone()[0] if offset or not limit else 0
+        else:
+            total = con.execute(count_query, params).fetchone()[0]
+            records = con.execute(
+                f"SELECT {columns} FROM emails {where_clause} ORDER BY date DESC LIMIT ? OFFSET ?",
+                params + [limit, offset],
+            ).fetchall()
 
         cols = [
             "id", "mbox_source", "date", "sender", "recipient", "subject", 
