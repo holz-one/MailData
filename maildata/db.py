@@ -115,6 +115,45 @@ TABLES = {
         "note": ("VARCHAR", None),
         "converted_at": ("TIMESTAMP", None),
     },
+    # One row per email: each category true or false (see maildata/categories.py). Empty means not known.
+    "email_categories": {
+        "email_id": ("VARCHAR", None),
+        "work": ("BOOLEAN", None),
+        "bank": ("BOOLEAN", None),
+        "finance": ("BOOLEAN", None),
+        "marketing": ("BOOLEAN", None),
+        "sales": ("BOOLEAN", None),
+        "receipts": ("BOOLEAN", None),
+        "school": ("BOOLEAN", None),
+        "family": ("BOOLEAN", None),
+        "services": ("BOOLEAN", None),
+        "starred_flagged": ("BOOLEAN", None),  # from the mail server; empty if it no longer has the message
+        "spam": ("BOOLEAN", None),
+        "scams": ("BOOLEAN", None),
+        "jobs": ("BOOLEAN", None),
+        "subscription": ("BOOLEAN", None),
+        "by_rule": ("VARCHAR[]", None),  # the categories a rule turned on, e.g. ['work']
+        "by_ai": ("VARCHAR[]", None),  # the categories the AI turned on, so rules can change without asking it again
+        "model": ("VARCHAR", None),
+        "version": ("INTEGER", None),
+        "categorized_at": ("TIMESTAMP", None),
+    },
+    # What the mail server said about a message: the folders holding it, and its flags (\Flagged = starred)
+    "email_server_state": {
+        "email_id": ("VARCHAR", None),
+        "account": ("VARCHAR", None),
+        "folders": ("VARCHAR[]", None),
+        "flags": ("VARCHAR[]", None),
+        "checked_at": ("TIMESTAMP", None),
+    },
+    # Addresses or domains that always turn a category on, for the sender or a recipient
+    "category_rules": {
+        "id": ("VARCHAR", None),
+        "pattern": ("VARCHAR", None),
+        "category": ("VARCHAR", None),
+        "notes": ("VARCHAR", None),
+        "created_at": ("TIMESTAMP", "CURRENT_TIMESTAMP"),
+    },
     "archival_runs": {
         "id": ("VARCHAR", None),
         "account_id": ("VARCHAR", None),

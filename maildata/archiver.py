@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
+from maildata.categories import fetch_flags, record_state, state_row
 from maildata.config import BASE_DIR
 from maildata.db import get_db, get_whitelist, is_sender_whitelisted, upsert
 from maildata.warehouse_import import read_warehouse_mailbox, share_new_mail
@@ -218,7 +219,7 @@ def run_smart_archival(
                 total_scanned += 1
                 try:
                     # Fetch full RFC822 message body
-                    status, full_data = mail.fetch(mid, "(RFC822)")
+                    status, full_data = mail.fetch(mid, "(FLAGS RFC822)")
                     if status != "OK" or not full_data:
                         continue
 
@@ -359,7 +360,10 @@ def run_smart_archival(
                                 "thread_depth": 0,
                             }])
 
-                            # 3. Insert embedding if generated
+                            # 3. Which folder it came from, and its flags (\\Flagged = starred)
+                            record_state(con, [state_row(record_id, acc_id, folder_name, fetch_flags(full_data))])
+
+                            # 4. Insert embedding if generated
                             if embedding:
                                 upsert(con, "email_embeddings", [
                                     {"email_id": record_id, "embedding": embedding, "model": "embeddinggemma-2"}

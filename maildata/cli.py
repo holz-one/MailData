@@ -10,6 +10,52 @@ from pathlib import Path
 import sys
 
 
+def _categories_command(parser, args):
+    from maildata import categories as cats
+
+    if args.action == "run":
+        def progress(proc, tot, msg):
+            print(f"\r[{proc:,}/{tot:,}] {msg[:65]:<65}", end="", flush=True)
+
+        res = cats.categorize(limit=args.limit, force=args.force, dry_run=args.dry_run, model=args.model, progress=progress)
+        print(f"\n{'Would set' if res['dry_run'] else 'Set'} the categories of {res['categorized']:,} emails "
+              f"with {res['model']} ({res['seconds_per_email']} s each); {res['set_by_rule']:,} matched a rule.")
+        if res["failed"]:
+            print(f"{res['failed']:,} got no usable answer from the AI; run again to retry them.")
+        for name, count in res["counts"].items():
+            print(f"  {name:<16} {count:,}")
+    elif args.action == "flags":
+        res = cats.server_flags(account=args.account, progress=lambda m: print(f"\r  {m[:70]:<70}", end="", flush=True))
+        print(f"\nFound {res['emails_found']:,} stored emails on the mail servers: {res['starred']:,} starred, "
+              f"{res['junk_folder']:,} in a junk folder. {res['not_on_server']:,} are no longer there (starred stays unknown).")
+        for name, reason in res["errors"].items():
+            print(f"  {name}: {reason}")
+    elif args.action == "rules":
+        for rule in cats.list_rules():
+            print(f"  {rule['id']:<14} {rule['category']:<13} {rule['pattern']:<36} {rule['from']}")
+    elif args.action == "add-rule":
+        if len(args.values) < 2:
+            parser.error("add-rule CATEGORY PATTERN [NOTES], e.g. add-rule work example.com")
+        try:
+            rule = cats.add_rule(args.values[1], args.values[0], " ".join(args.values[2:]))
+        except ValueError as exc:
+            parser.error(str(exc))
+        print(f"{'Added' if rule['created'] else 'Already there:'} {rule['id']}: {rule['pattern']} -> {rule['category']}")
+        print(f"Emails already categorised that changed: {cats.apply_rules()['changed']:,}")
+    elif args.action == "remove-rule":
+        if not args.values:
+            parser.error("remove-rule RULE_ID (see: maildata categories rules)")
+        if not cats.remove_rule(args.values[0]):
+            parser.error("No category rule with that id (see: maildata categories rules). Whitelist rules are changed in the web app.")
+        print(f"Removed. Emails already categorised that changed: {cats.apply_rules()['changed']:,}")
+    else:
+        res = cats.summary()
+        print(f"{res['categorized']:,} of {res['emails']:,} emails have categories; "
+              f"starred is unknown for {res['starred_unknown']:,} of them.")
+        for name, count in res["counts"].items():
+            print(f"  {name:<16} {count:,}")
+
+
 def _database_command(parser, args):
     from maildata import config
     from maildata.lake_db import LakeError, copy_local_database, use_database
@@ -125,6 +171,23 @@ def main():
     md_parser.add_argument("--no-silver", action="store_true", help="Only add the files; leave the tables as they are")
     md_parser.add_argument("--to-folder", type=Path, help="Write the files to this local folder instead, to look at them first. "
                                                           "Nothing on the server changes")
+
+    # 7c. Categories
+    cat_parser = subparsers.add_parser(
+        "categories",
+        help="True/false categories for each email (work, bank, spam, ...), from your rules and the local AI",
+        description="run: let the local AI (Ollama) decide the categories of emails not done yet; safe to interrupt. "
+                    "flags: ask the mail servers, read-only, which stored emails are starred/flagged and which folders hold them. "
+                    "rules / add-rule / remove-rule: addresses or domains that always turn a category on. "
+                    "stats: how many emails are in each category.",
+    )
+    cat_parser.add_argument("action", choices=["run", "flags", "rules", "add-rule", "remove-rule", "stats"])
+    cat_parser.add_argument("values", nargs="*", help="add-rule CATEGORY PATTERN [NOTES]; remove-rule RULE_ID")
+    cat_parser.add_argument("--limit", type=int, help="run: stop after this many emails")
+    cat_parser.add_argument("--force", action="store_true", help="run: decide again the emails done before")
+    cat_parser.add_argument("--dry-run", action="store_true", help="run: decide, but write nothing; show the counts")
+    cat_parser.add_argument("--model", help="run: the Ollama model (default: LOCAL_CLASSIFIER_MODEL or gemma2:9b)")
+    cat_parser.add_argument("--account", help="flags: only this account (its id, address or provider)")
 
     # 8. Database subcommand
     db_parser = subparsers.add_parser(
@@ -282,6 +345,9 @@ def main():
             print(f"  {path}: {reason}")
         if res["errors"]:
             sys.exit(1)
+
+    elif args.command == "categories":
+        _categories_command(cat_parser, args)
 
     elif args.command in ("database", "move-to-ducklake"):
         _database_command(parser, args)
