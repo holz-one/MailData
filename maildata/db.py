@@ -101,6 +101,20 @@ TABLES = {
         "summary": ("VARCHAR", None),
         "scanned_at": ("TIMESTAMP", "CURRENT_TIMESTAMP"),
     },
+    "email_attachments": {
+        "id": ("VARCHAR", None),  # the attachment's path in the Warehouse
+        "email_id": ("VARCHAR", None),
+        "mbox_source": ("VARCHAR", None),
+        "name": ("VARCHAR", None),
+        "content_type": ("VARCHAR", None),
+        "size_bytes": ("BIGINT", None),
+        "sha256": ("VARCHAR", None),
+        "markdown_path": ("VARCHAR", None),  # its Markdown in the Warehouse, if it could be converted
+        "markdown": ("VARCHAR", None),
+        "converter": ("VARCHAR", None),
+        "note": ("VARCHAR", None),
+        "converted_at": ("TIMESTAMP", None),
+    },
     "archival_runs": {
         "id": ("VARCHAR", None),
         "account_id": ("VARCHAR", None),

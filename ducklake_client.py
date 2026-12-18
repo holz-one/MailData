@@ -368,6 +368,21 @@ class DuckLakeClient:
         pid = project_id or self.project or "default"
         return self._http_request("POST", f"/projects/{pid}/files", data=tar_bytes, headers={"Content-Type": "application/x-tar"})
 
+    def search_warehouse_files(
+        self,
+        query: str = "",
+        format_filter: Optional[str] = None,
+        limit: int = 500,
+        offset: int = 0,
+        store: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Files in the Warehouse whose name or path contains query, at most 1000 at a time.
+        Returns {"files": [{"relative_path", "store", "file_size_bytes", ...}], "total_count"}.
+        """
+        params = {"q": query, "format": format_filter, "limit": limit, "offset": offset, "store": store}
+        return self._http_request("GET", "/warehouse/files", params={k: v for k, v in params.items() if v is not None})
+
     def read_warehouse_file(
         self,
         remote_filename: str,

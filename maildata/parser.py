@@ -251,7 +251,12 @@ def parse_email_message(msg: email.message.Message | mailbox.Message, source_nam
     raw_date = msg.get("Date", "")
     date_normalized = parse_date_iso(raw_date)
 
-    body = clean_body_from_message(msg)
+    try:
+        from maildata.mail_markdown import message_markdown
+
+        body = message_markdown(msg)[0]  # Markdown, without quoted replies, as in the Warehouse's .md file
+    except ImportError:  # markdownify is missing
+        body = clean_body_from_message(msg)
 
     # Extract validated cryptocurrency wallets
     wallets = extract_crypto_wallets(f"{subject}\n{body}")

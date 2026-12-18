@@ -6,6 +6,7 @@ License: BSD-3-Clause
 """
 
 import argparse
+from pathlib import Path
 import sys
 
 
@@ -106,6 +107,24 @@ def main():
         help="Move instead of copy: delete each local mailbox once the server confirms its checksum. "
              "The Warehouse then holds the only copy, so back it up",
     )
+
+    # 7b. Markdown for the mail in the Warehouse
+    md_parser = subparsers.add_parser(
+        "markdown",
+        help="Add Markdown and JSON to the mail already in the Warehouse, and use them in the silver tables",
+        description="For each MailBoxData/.../msg_X.mbox in the Warehouse, adds msg_X/msg_X.md (the message, without quoted "
+                    "replies), msg_X/msg_X.json (its metadata) and a .md for each attachment that can be converted. "
+                    "Nothing that is there is changed. Then sets the body in the emails table to the Markdown and fills "
+                    "email_attachments. Safe to interrupt and run again.",
+    )
+    md_parser.add_argument("--dry-run", action="store_true", help="Only count the mailboxes to do")
+    md_parser.add_argument("--account", help="Only this email address")
+    md_parser.add_argument("--year", help="Only this year, for example 2024")
+    md_parser.add_argument("--limit", type=int, help="Stop after this many mailboxes")
+    md_parser.add_argument("--force", action="store_true", help="Convert again what was done before")
+    md_parser.add_argument("--no-silver", action="store_true", help="Only add the files; leave the tables as they are")
+    md_parser.add_argument("--to-folder", type=Path, help="Write the files to this local folder instead, to look at them first. "
+                                                          "Nothing on the server changes")
 
     # 8. Database subcommand
     db_parser = subparsers.add_parser(
@@ -237,6 +256,28 @@ def main():
             print(f"\nImport stopped: {exc}\nRun the command again to continue.")
             sys.exit(1)
         print(f"\n{res['message']}")
+        for path, reason in list(res["errors"].items())[:20]:
+            print(f"  {path}: {reason}")
+        if res["errors"]:
+            sys.exit(1)
+
+    elif args.command == "markdown":
+        from maildata.warehouse_import import WarehouseImportError
+        from maildata.warehouse_markdown import add_markdown, summary_lines
+
+        def progress(proc, tot, msg):
+            print(f"\r[{proc:,}/{tot:,}] {msg[:65]:<65}", end="", flush=True)
+
+        try:
+            res = add_markdown(
+                account=args.account, year=args.year, limit=args.limit, dry_run=args.dry_run, force=args.force,
+                silver=not args.no_silver, to_folder=args.to_folder, progress=progress,
+            )
+        except (WarehouseImportError, RuntimeError) as exc:
+            print(f"\nStopped: {exc}\nRun the command again to continue.")
+            sys.exit(1)
+        print()
+        print("\n".join(summary_lines(res)))
         for path, reason in list(res["errors"].items())[:20]:
             print(f"  {path}: {reason}")
         if res["errors"]:

@@ -50,6 +50,7 @@ dependencies = [
     "scikit-learn>=1.4.0",
     "pandas>=2.2.0",
     "pillow>=10.0.0",
+    "markdownify>=0.13.0",
 ]
 
 [project.optional-dependencies]
@@ -60,10 +61,15 @@ postgres = [
 ocr = [
     "pytesseract>=0.3.10",
 ]
+# Attachments as Markdown. Without the audio extras: MarkItDown would send audio to a speech service
+markdown = [
+    "markitdown[docx,pptx,xlsx,xls,outlook,pdf]>=0.1.10",
+]
 all = [
     "psycopg2-binary>=2.9.9",
     "sqlalchemy>=2.0.30",
     "pytesseract>=0.3.10",
+    "markitdown[docx,pptx,xlsx,xls,outlook,pdf]>=0.1.10",
 ]
 dev = [
     "build>=1.0.0",
