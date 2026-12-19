@@ -99,6 +99,33 @@ def test_dry_run_and_limit_write_nothing_more():
     assert len(rows()) == 2
 
 
+def test_parallel_gives_each_email_its_own_answer():
+    import threading
+    import time
+
+    class SlowAI(FakeAI):
+        busy = most = 0
+        lock = threading.Lock()
+
+        def ask(self, prompt):
+            with self.lock:
+                self.busy += 1
+                self.most = max(self.most, self.busy)
+            time.sleep(0.03 if "Your order" in prompt else 0.005)  # later ones finish first
+            with self.lock:
+                self.busy -= 1
+            return super().ask(prompt)
+
+    add_emails(*[(f"{i:02}", "s@x.test", "me@home.test", "Broken" if i == 7 else "Your order" if i % 2 else "Meeting", "x", None)
+                 for i in range(20)])
+    ai = SlowAI(broken=("Subject: Broken",))
+    res = cats.categorize(classifier=ai, parallel=4)
+    assert (res["categorized"], res["failed"]) == (19, 1) and 1 < ai.most <= 4
+    got = rows()
+    assert "07" not in got
+    assert all(r["receipts"] is bool(int(i) % 2) and r["work"] is not r["receipts"] for i, r in got.items())
+
+
 def test_changing_rules_needs_no_ai():
     add_emails(("a", "boss@example.org", "me@home.test", "Lunch", "x", None),
                ("b", "boss@example.org", "me@home.test", "Meeting", "x", None))

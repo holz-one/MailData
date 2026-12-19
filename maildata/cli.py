@@ -17,7 +17,7 @@ def _categories_command(parser, args):
         def progress(proc, tot, msg):
             print(f"\r[{proc:,}/{tot:,}] {msg[:65]:<65}", end="", flush=True)
 
-        res = cats.categorize(limit=args.limit, force=args.force, dry_run=args.dry_run, model=args.model, progress=progress)
+        res = cats.categorize(limit=args.limit, force=args.force, dry_run=args.dry_run, model=args.model, progress=progress, parallel=args.parallel)
         print(f"\n{'Would set' if res['dry_run'] else 'Set'} the categories of {res['categorized']:,} emails "
               f"with {res['model']} ({res['seconds_per_email']} s each); {res['set_by_rule']:,} matched a rule.")
         if res["failed"]:
@@ -187,6 +187,8 @@ def main():
     cat_parser.add_argument("--force", action="store_true", help="run: decide again the emails done before")
     cat_parser.add_argument("--dry-run", action="store_true", help="run: decide, but write nothing; show the counts")
     cat_parser.add_argument("--model", help="run: the Ollama model (default: LOCAL_CLASSIFIER_MODEL or gemma2:9b)")
+    cat_parser.add_argument("--parallel", type=int, default=1, help="run: emails to ask the AI about at once (default 1). "
+                                                                    "Start Ollama with OLLAMA_NUM_PARALLEL set to the same number")
     cat_parser.add_argument("--account", help="flags: only this account (its id, address or provider)")
 
     # 8. Database subcommand

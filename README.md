@@ -319,6 +319,7 @@ maildata categories rules                            # list them; remove-rule RU
 maildata categories flags                            # starred and folders from the mail servers, read-only
 maildata categories run --limit 50 --dry-run         # what it would decide for 50 emails, without saving
 maildata categories run                              # everything not done; run it again to go on where it stopped
+maildata categories run --parallel 4                 # about twice as fast, if Ollama runs with OLLAMA_NUM_PARALLEL=4
 maildata categories stats
 ```
 

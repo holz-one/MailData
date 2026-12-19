@@ -14,6 +14,7 @@ import logging
 import re
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from email import message_from_bytes
 from email.utils import getaddresses
@@ -267,15 +268,18 @@ def categorize(
     model: Optional[str] = None,
     classifier: Optional[Any] = None,
     progress: Optional[Callable[[int, int, str], None]] = None,
+    parallel: int = 1,
 ) -> Dict[str, Any]:
     """
     Sets the categories of emails that have none yet (or all, with force), in pages, resuming where it
-    stopped. dry_run decides them but writes nothing, and returns the counts.
+    stopped. dry_run decides them but writes nothing, and returns the counts. parallel is how many emails
+    the AI is asked about at once; it only helps if Ollama runs with OLLAMA_NUM_PARALLEL set as high.
     """
     init_db()
     classifier = classifier or Classifier(model)
     started = _now()
     con = get_db()
+    pool = ThreadPoolExecutor(max(1, parallel))
     try:
         rules = load_rules(con)
         if force:
@@ -294,7 +298,7 @@ def categorize(
         counts = {c: 0 for c in CATEGORIES}
         done = failed = by_rule = 0
         pending: List[Dict[str, Any]] = []
-        last_id, seconds = "", 0.0
+        last_id, began = "", time.monotonic()
 
         def flush():
             if pending and not dry_run:
@@ -319,14 +323,13 @@ def categorize(
             states = {r[0]: (r[1], r[2]) for r in con.execute(
                 f"SELECT email_id, folders, flags FROM email_server_state WHERE email_id IN ({marks})", ids).fetchall()}
 
-            for email_id, sender, recipient, subject, body, old_category in page:
-                last_id = email_id
+            last_id = ids[-1]
+            # Only the AI is asked in parallel. The answers come back in order, and one thread uses the database
+            answers = pool.map(lambda r: read_answer(classifier.ask(build_prompt(
+                r[1], r[2], r[3], r[4], files.get(r[0], []), _hints(r[5], states.get(r[0]))))), page)
+            for (email_id, sender, recipient, *_), answer in zip(page, answers):
                 from_rules = rule_categories(rules, sender, recipient)
                 state = states.get(email_id)
-                began = time.monotonic()
-                answer = read_answer(classifier.ask(build_prompt(
-                    sender, recipient, subject, body, files.get(email_id, []), _hints(old_category, state))))
-                seconds += time.monotonic() - began
                 if answer is None:
                     failed += 1
                     continue
@@ -346,7 +349,9 @@ def categorize(
                 if progress:
                     progress(done + failed, total, f"{done:,} categorised, {failed:,} not answered")
         flush()
+        seconds = time.monotonic() - began
     finally:
+        pool.shutdown(cancel_futures=True)
         con.close()
 
     return {
