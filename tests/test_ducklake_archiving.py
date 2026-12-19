@@ -14,7 +14,7 @@ class Lake:
 
     def __init__(self):
         self.con = duckdb.connect()
-        self.con.execute("ATTACH ':memory:' AS silver; CREATE SCHEMA silver.maildata")
+        self.con.execute("ATTACH ':memory:' AS silver; CREATE SCHEMA silver.mailboxdata")
         self.fail_on = None
         self.writes = 0
 
@@ -41,16 +41,16 @@ class Lake:
             return {"status": "error", "error": "disk full"}
         if table not in self._names():
             columns = ", ".join(f"{k} {'INTEGER' if isinstance(v, int) else 'VARCHAR'}" for k, v in records[0].items())
-            self.con.execute(f'CREATE TABLE silver.maildata."{table}" ({columns})')
+            self.con.execute(f'CREATE TABLE silver.mailboxdata."{table}" ({columns})')
         marks = ", ".join("?" * len(records[0]))
-        self.con.executemany(f'INSERT INTO silver.maildata."{table}" VALUES ({marks})', [list(r.values()) for r in records])
+        self.con.executemany(f'INSERT INTO silver.mailboxdata."{table}" VALUES ({marks})', [list(r.values()) for r in records])
         return {"status": "success"}
 
     def flush_inlined(self, table):
         pass
 
     def ids(self, table):
-        return sorted(r[0] for r in self.con.execute(f'SELECT id FROM silver.maildata."{table}"').fetchall())
+        return sorted(r[0] for r in self.con.execute(f'SELECT id FROM silver.mailboxdata."{table}"').fetchall())
 
 
 @pytest.fixture
@@ -140,3 +140,26 @@ def test_nothing_is_written_or_deleted_when_the_check_fails(lake, mail, failure)
         archive(category="work", delete_from_local_db=True)
     assert lake.writes == 0
     assert mail.run("SELECT count(*) FROM emails WHERE NOT is_archived") == [(1,)]
+
+
+def test_with_the_live_tables_in_ducklake_archiving_only_marks_them(lake, mail, monkeypatch):
+    """No copy tables, and the only full copy of the emails is never deleted."""
+    monkeypatch.setattr(ducklake_service.config, "DATABASE", "ducklake")
+    mail.add("m1")
+    mail.add("m2", category="legal")
+    result = archive(category="work", delete_from_local_db=True)
+    assert result["status"] == "success" and result["archived_count"] == 1
+    assert lake.writes == 0 and lake._names() == []
+    assert mail.run("SELECT id, is_archived FROM emails ORDER BY id") == [("m1", True), ("m2", False)]
+
+    lake.con.execute(create_table_sql("emails", lake=True).replace("EXISTS emails", "EXISTS silver.mailboxdata.emails"))
+    lake.con.execute("INSERT INTO silver.mailboxdata.emails (id, category, is_archived) VALUES ('m1', 'work', true), ('m2', 'legal', false)")
+    page = ducklake_service.get_lakehouse_emails
+    assert [e["id"] for e in page()["emails"]] == ["m1"] and page(category="legal")["total"] == 0
+
+
+def test_live_tables_are_not_taken_for_archive_tables():
+    tables = [{"table_name": n, "schema": [{"name": "mbox_source"}]} for n in ("emails", "email_attachments", "work")]
+    sql = ducklake_service.emails_source(tables)
+    assert '"work"' in sql and '"emails"' not in sql and "attachments" not in sql
+    assert ducklake_service.sanitize_category_table("Emails") == "emails_mail"

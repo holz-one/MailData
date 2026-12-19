@@ -41,9 +41,9 @@ SECRET_KEY = os.getenv("SECRET_KEY", "maildata-local-secret-key-change-in-prod")
 
 # DuckLake Analytical Lakehouse & Warehouse Configuration
 DUCKLAKE_BASE_URL = os.getenv("DUCKLAKE_BASE_URL", "https://ducklake.lab.holz.one").rstrip("/")
-DUCKLAKE_PROJECT = os.getenv("DUCKLAKE_PROJECT", "maildata")
-# Project for the live tables, apart from the archive tables in DUCKLAKE_PROJECT
-DUCKLAKE_DATABASE_PROJECT = os.getenv("DUCKLAKE_DATABASE_PROJECT", "maildata_db")
+DUCKLAKE_PROJECT = os.getenv("DUCKLAKE_PROJECT", "mailboxdata")
+# Project for the live tables: the same one, so that all of MailData is in one place
+DUCKLAKE_DATABASE_PROJECT = os.getenv("DUCKLAKE_DATABASE_PROJECT", DUCKLAKE_PROJECT)
 # Created in DuckLakeHouse under Settings > Application API keys
 DUCKLAKE_API_KEY = os.getenv("DUCKLAKE_API_KEY", "").strip()
 

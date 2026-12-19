@@ -529,7 +529,7 @@
             <span>DuckDB Analytical Query Engine</span>
           </h2>
           <p class="text-xs text-slate-400 mt-0.5">
-            Execute vectorized SQL queries against DuckLake category tables (e.g. <code class="font-mono text-cyan-300">silver.{{ status.project }}.marketing_sales</code>). The sample queries combine all of them.
+            Execute vectorized SQL queries against the archived emails in DuckLake (project <code class="font-mono text-cyan-300">silver.{{ status.project }}</code>).
           </p>
         </div>
 
@@ -537,7 +537,7 @@
         <div class="flex items-center gap-2 flex-wrap">
           <span class="text-[11px] text-slate-400 font-semibold uppercase">Presets:</span>
           <button type="button" onclick="loadSampleQuery('categories')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-purple-300 font-mono transition">Categories</button>
-          <button type="button" onclick="loadSampleQuery('marketing')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-cyan-300 font-mono transition">Marketing Table</button>
+          <button type="button" onclick="loadSampleQuery('marketing')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-cyan-300 font-mono transition">Marketing</button>
           <button type="button" onclick="loadSampleQuery('months')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-emerald-300 font-mono transition">By Month</button>
           <button type="button" onclick="loadSampleQuery('senders')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-amber-300 font-mono transition">Top Senders</button>
           <button type="button" onclick="loadSampleQuery('threats')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-rose-300 font-mono transition">Threats</button>
@@ -909,7 +909,7 @@ function loadSampleQuery(preset) {
   if (preset === 'categories') {
     input.value = `SELECT category, COUNT(*) as count FROM ${emails} GROUP BY category ORDER BY count DESC`;
   } else if (preset === 'marketing') {
-    input.value = `SELECT date, sender, subject FROM silver.{{ status.project }}.marketing_sales ORDER BY date DESC LIMIT 25`;
+    input.value = `SELECT date, sender, subject FROM ${emails} WHERE category = 'marketing_sales' ORDER BY date DESC LIMIT 25`;
   } else if (preset === 'months') {
     input.value = `SELECT date[:7] as month, COUNT(*) as email_count FROM ${emails} GROUP BY month ORDER BY month DESC`;
   } else if (preset === 'senders') {

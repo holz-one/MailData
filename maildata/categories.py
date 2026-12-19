@@ -78,14 +78,24 @@ def _rule_type(pattern: str) -> str:
     return "email" if "@" in pattern and not pattern.startswith(("@", "*@")) else "domain"
 
 
+def own_addresses() -> set:
+    from maildata.config import get_configured_accounts
+
+    return {(a.get("username") or "").strip().lower() for a in get_configured_accounts()}
+
+
 def load_rules(con) -> List[Dict[str, str]]:
-    """Category rules, plus the whitelist rules whose category has a match here."""
+    """
+    Category rules, plus the whitelist rules whose category has a match here. Not the whitelist rules for the
+    user's own accounts: those say the address is trusted, and nearly all mail is to one of them.
+    """
+    own = own_addresses()
     rules = []
     for pattern, category in con.execute("SELECT pattern, category FROM category_rules").fetchall():
         rules.append({"pattern": pattern, "category": category, "type": _rule_type(pattern)})
     for pattern, kind, category in con.execute("SELECT pattern, type, category FROM email_whitelist").fetchall():
         name = category_name(category)
-        if name and name != "starred_flagged":
+        if name and name != "starred_flagged" and (pattern or "").strip().lower() not in own:
             rules.append({"pattern": pattern, "category": name, "type": kind or _rule_type(pattern)})
     return [r for r in rules if r["pattern"] and category_name(r["category"])]
 
@@ -168,7 +178,7 @@ def list_rules() -> List[Dict[str, Any]]:
                for i, p, c, n in con.execute("SELECT id, pattern, category, notes FROM category_rules ORDER BY category, pattern").fetchall()]
         older = [{"id": i, "pattern": p, "category": category_name(c), "notes": n, "from": "whitelist"}
                  for i, p, c, n in con.execute("SELECT id, pattern, category, notes FROM email_whitelist ORDER BY pattern").fetchall()
-                 if category_name(c) and category_name(c) != "starred_flagged"]
+                 if category_name(c) and category_name(c) != "starred_flagged" and (p or "").strip().lower() not in own_addresses()]
         return own + older
     finally:
         con.close()
