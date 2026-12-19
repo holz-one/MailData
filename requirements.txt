@@ -8,3 +8,6 @@ numpy>=1.26.0
 scikit-learn>=1.4.0
 pandas>=2.2.0
 pillow>=10.0.0
+markdownify>=0.13.0
+# Attachments as Markdown (optional on machines without onnxruntime, such as RISC-V)
+markitdown[docx,pptx,xlsx,xls,outlook,pdf]>=0.1.10

@@ -38,6 +38,7 @@ from maildata.config import (
 )
 from maildata.db import get_db
 from maildata.migrator import sanitize_folder_name
+from maildata.mail_markdown import mailbox_files
 from maildata.parser import extract_attachments
 
 logger = logging.getLogger("maildata.warehouse_import")
@@ -102,9 +103,14 @@ def safe_attachment_name(name: str, taken: Iterable[str] = ()) -> str:
 # ---------------------------------------------------------------------------
 def mailbox_attachments(data: bytes) -> List[Tuple[str, bytes]]:
     """(file name, content) for every attachment, inline image and attached message in a single-message mbox."""
+    return [(name, content) for name, content, _ in mailbox_attachment_parts(data)]
+
+
+def mailbox_attachment_parts(data: bytes) -> List[Tuple[str, bytes, str]]:
+    """(file name, content, content type) for every attachment of a single-message mbox."""
     message = email.message_from_bytes(data)
     parts = list(message.walk())
-    found: List[Tuple[str, bytes]] = []
+    found: List[Tuple[str, bytes, str]] = []
     for info in extract_attachments(message):
         part = parts[info["part_index"]]
         name = info["filename"]
@@ -115,7 +121,7 @@ def mailbox_attachments(data: bytes) -> List[Tuple[str, bytes]]:
         else:
             content = part.get_payload(decode=True) or b""
         if content:
-            found.append((safe_attachment_name(name, [n for n, _ in found]), content))
+            found.append((safe_attachment_name(name, [n for n, _, _ in found]), content, part.get_content_type()))
     return found
 
 
@@ -272,9 +278,11 @@ def import_files(
     progress: Progress = None,
     manifest: Optional[Manifest] = None,
     client=None,
+    markdown: bool = True,
 ) -> Dict[str, Any]:
     """
-    Imports these mailbox files (paths relative to the project folder) and their attachments.
+    Imports these mailbox files (paths relative to the project folder) and their attachments, with the
+    message and its attachments as Markdown and its metadata as JSON (see mail_markdown).
 
     Files already imported are skipped, unless force or delete_local is set: nothing is deleted
     locally without the server confirming the content in this same run.
@@ -285,15 +293,19 @@ def import_files(
     own_manifest = manifest is None
     manifest = manifest or Manifest()
     totals = {"mailboxes": 0, "attachments": 0, "bytes": 0, "skipped": 0, "deleted_local": 0}
+    originals: set = set()
     errors: Dict[str, str] = {}
     # path -> (stamp when read, its file names in the batch)
     pending: Dict[str, Tuple[Tuple[int, int], List[str]]] = {}
     members: Dict[str, bytes] = {}
+    metas: Dict[str, Dict[str, Any]] = {}
+    converter = _converter() if markdown else None
 
     def flush():
         if not pending:
             return
         result = _send(client, members)
+        sent = []
         for path, (stamp, names) in pending.items():
             bad = [
                 n for n in names
@@ -304,15 +316,21 @@ def import_files(
                 errors[path] = f"{PurePosixPath(bad[0]).name}: {reason}"
                 continue
             manifest.mark_imported(path, stamp)
+            if path in metas:
+                sent.append(metas[path])
             totals["mailboxes"] += 1
-            totals["attachments"] += len(names) - 1
+            totals["attachments"] += sum(1 for n in names if n in originals)
             totals["bytes"] += sum(len(members[n]) for n in names)
             if delete_local and manifest._stamp(path) == stamp:
                 _delete_local(path)
                 totals["deleted_local"] += 1
         manifest.db.commit()
+        if sent:
+            _fill_silver(sent)
         pending.clear()
         members.clear()
+        metas.clear()
+        originals.clear()
 
     try:
         for i, path in enumerate(paths, 1):
@@ -326,12 +344,21 @@ def import_files(
             stamp = manifest._stamp(path)
             data = (BASE_DIR / path).read_bytes()
             try:
-                attachments = mailbox_attachments(data)
+                attachments = mailbox_attachment_parts(data)
             except Exception as exc:  # malformed mail: still keep the message itself
                 attachments = []
                 errors[path] = f"Attachments could not be read: {exc}"
             folder = remote.removesuffix(".mbox")
-            files = {remote: data, **{f"{folder}/{name}": content for name, content in attachments}}
+            files = {remote: data, **{f"{folder}/{name}": content for name, content, _ in attachments}}
+            originals.update(f"{folder}/{name}" for name, _, _ in attachments)
+            if markdown:
+                try:
+                    extra, meta = mailbox_files(remote, data, attachments, remote.split("/")[1], converter)
+                    files.update(extra)
+                    meta["mbox_source"] = path
+                    metas[path] = meta
+                except Exception as exc:  # the mail itself still goes
+                    logger.warning("No Markdown for %s: %s", path, exc)
             if len(members) + len(files) > BATCH_FILES or sum(map(len, members.values())) + len(data) > BATCH_BYTES:
                 flush()
             members.update(files)
@@ -340,9 +367,39 @@ def import_files(
                 progress(i, len(paths), f"{totals['mailboxes']:,} mailboxes, {totals['attachments']:,} attachments imported")
         flush()
     finally:
+        if converter:
+            converter.close()
         if own_manifest:
             manifest.__exit__()
     return {"status": "success" if not errors else "partial", **totals, "errors": errors}
+
+
+def _converter():
+    """A Converter for attachments, or None when MarkItDown isn't installed: messages still get Markdown."""
+    from maildata.mail_markdown import Converter
+
+    try:
+        import markitdown  # noqa: F401
+    except ImportError:
+        logger.warning("MarkItDown is not installed, so attachments are not converted: pip install 'maildata[markdown]'")
+        return None
+    return Converter()
+
+
+def _fill_silver(metas: List[Dict[str, Any]]) -> None:
+    """
+    Lists the attachments, and their Markdown, in email_attachments. Never stops an import: the files are
+    in the Warehouse, and `maildata markdown --force` can fill the table later.
+    """
+    from maildata.db import init_db
+    from maildata.warehouse_markdown import write_silver
+
+    try:
+        init_db()
+        with closing(get_db()) as con:
+            write_silver(con, metas, body=False)  # the body was stored as Markdown with the mail
+    except Exception as exc:
+        logger.warning("email_attachments not filled: %s", exc)
 
 
 def share_new_mail(paths: List[str]) -> str:

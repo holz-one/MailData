@@ -38,6 +38,11 @@ class FakeServer:
         return {"status": "success", "raw_content": self.files[name]} if name in self.files else {"status": "error"}
 
 
+def originals(server):
+    """What was sent besides the Markdown and JSON made from it."""
+    return {n: d for n, d in server.files.items() if not n.endswith((".md", ".json"))}
+
+
 @pytest.fixture
 def server(tmp_path, monkeypatch):
     fake = FakeServer()
@@ -69,7 +74,8 @@ def test_layout_and_attachments(server):
     original = server.write(f"{DAY}/msg_1.mbox", attachments=[("a.pdf", b"1"), ("A.PDF", b"2")]).read_bytes()
     result = wi.import_mailboxes()
     base = "MailBoxData/me@example.com/2024/03/05/msg_1"
-    assert server.files == {f"{base}.mbox": original, f"{base}/a.pdf": b"1", f"{base}/A (2).PDF": b"2"}
+    assert originals(server) == {f"{base}.mbox": original, f"{base}/a.pdf": b"1", f"{base}/A (2).PDF": b"2"}
+    assert {f"{base}/msg_1.md", f"{base}/msg_1.json"} <= set(server.files)
     assert (result["status"], result["mailboxes"], result["attachments"]) == ("success", 1, 2)
 
 
@@ -114,7 +120,7 @@ def test_run_again_only_sends_what_changed(server):
     server.write(f"{DAY}/msg_1.mbox")
     server.write(f"{DAY}/msg_2.mbox", body="two")
     wi.import_mailboxes(limit=1)
-    assert len(server.files) == 1
+    assert len(originals(server)) == 1
     assert wi.import_mailboxes()["mailboxes"] == 1
     assert wi.import_mailboxes()["already_imported"] == 2 and server.calls == 2
     server.write(f"{DAY}/msg_2.mbox", body="two, longer")
@@ -128,7 +134,7 @@ def test_exact_copies_are_left_out_unless_indexed(server):
     server.indexed = {f"{DAY}/msg_2.mbox", f"{DAY}/msg_3.mbox"}
     result = wi.import_mailboxes()
     assert result["duplicate_copies"] == 1
-    assert {n.split("/")[-1] for n in server.files} == {"msg_2.mbox", "msg_3.mbox", "msg_9.mbox"}
+    assert {n.split("/")[-1] for n in originals(server)} == {"msg_2.mbox", "msg_3.mbox", "msg_9.mbox"}
     assert wi.import_mailboxes(all_copies=True)["mailboxes"] == 1
 
 
@@ -155,7 +161,7 @@ def test_delete_local_never_trusts_an_earlier_run(server):
     wi.import_mailboxes()
     server.files.clear()
     wi.import_mailboxes(delete_local=True)
-    assert len(server.files) == 1 and not path.exists()
+    assert len(originals(server)) == 1 and not path.exists()
 
 
 def test_retries_then_stops(server):
@@ -188,6 +194,6 @@ def test_new_mail_is_shared_only_with_a_shared_database(server, monkeypatch):
     assert not server.files
     monkeypatch.setattr(wi, "DATABASE", "ducklake")
     wi.share_new_mail([f"{DAY}/msg_1.mbox"])
-    assert list(server.files) == ["MailBoxData/me@example.com/2024/03/05/msg_1.mbox"]
+    assert list(originals(server)) == ["MailBoxData/me@example.com/2024/03/05/msg_1.mbox"]
     server.folders = []
     wi.share_new_mail([f"{DAY}/msg_1.mbox"])  # a problem must not undo the sync that stored the mail

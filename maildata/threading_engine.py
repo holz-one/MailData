@@ -35,6 +35,9 @@ SIG_PATTERNS = [
 ]
 
 
+_MARKDOWN_LINK = re.compile(r"!?\[([^\]\n]*)\]\((?:[^()\s]|\([^()\s]*\))+\)")
+
+
 def clean_email_body(raw_body: str) -> tuple[str, str]:
     """
     Strips repeated quoted text and forwarded thread history from the raw body.
@@ -44,6 +47,8 @@ def clean_email_body(raw_body: str) -> tuple[str, str]:
         return "", ""
 
     body = raw_body.replace("\r\n", "\n").replace("\r", "\n")
+    # Markdown links and pictures as their text: long tracking addresses would crowd out the words
+    body = _MARKDOWN_LINK.sub(lambda m: m.group(1), body)
     clean = body
     quoted = ""
 

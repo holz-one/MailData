@@ -80,8 +80,13 @@ def test_fetched_mail_is_sent(warehouse, fetch):
     (source,), = db.get_db().execute("SELECT mbox_source FROM emails").fetchall()
     stored = wi.warehouse_path(source)
     assert stored.startswith("MailBoxData/") and "/2024/03/05/" in stored
-    assert set(warehouse.files) == {stored, stored.removesuffix(".mbox") + "/a.png"}
+    folder = stored.removesuffix(".mbox")
+    name = folder.rsplit("/", 1)[-1]
+    assert set(warehouse.files) == {stored, f"{folder}/a.png", f"{folder}/{name}.md", f"{folder}/{name}.json"}
     assert warehouse.files[stored] == (warehouse.home / source).read_bytes()
+    # The attachment is listed in the silver table: a picture, so without Markdown
+    rows = db.get_db().execute("SELECT id, mbox_source, name, markdown, note FROM email_attachments").fetchall()
+    assert rows == [(f"{folder}/a.png", source, "a.png", None, "a picture: not converted")]
 
 
 def test_failed_upload_is_tried_again_next_time(warehouse):
