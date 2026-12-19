@@ -6,6 +6,7 @@ License: BSD-3-Clause
 """
 
 import argparse
+from datetime import datetime, timezone
 from pathlib import Path
 import sys
 
@@ -24,6 +25,18 @@ def _categories_command(parser, args):
             print(f"{res['failed']:,} got no usable answer from the AI; run again to retry them.")
         for name, count in res["counts"].items():
             print(f"  {name:<16} {count:,}")
+    elif args.action == "recheck":
+        def progress(proc, tot, msg):
+            print(f"\r[{proc:,}/{tot:,}] {msg[:65]:<65}", end="", flush=True)
+
+        try:
+            before = datetime.fromisoformat(args.before).astimezone(timezone.utc).replace(tzinfo=None) if args.before else None
+            res = cats.recheck(args.values[0] if args.values else "work", before=before, dry_run=args.dry_run, model=args.model,
+                               progress=progress, parallel=args.parallel)
+        except ValueError as exc:
+            parser.error(str(exc))
+        print(f"\nAsked {res['model']} again about {res['checked']:,} emails: {res['kept']:,} stay, "
+              f"{res['turned_off']:,} {'would be' if res['dry_run'] else 'were'} turned off, {res['failed']:,} got no usable answer.")
     elif args.action == "flags":
         res = cats.server_flags(account=args.account, progress=lambda m: print(f"\r  {m[:70]:<70}", end="", flush=True))
         print(f"\nFound {res['emails_found']:,} stored emails on the mail servers: {res['starred']:,} starred, "
@@ -181,8 +194,9 @@ def main():
                     "rules / add-rule / remove-rule: addresses or domains that always turn a category on. "
                     "stats: how many emails are in each category.",
     )
-    cat_parser.add_argument("action", choices=["run", "flags", "rules", "add-rule", "remove-rule", "stats"])
-    cat_parser.add_argument("values", nargs="*", help="add-rule CATEGORY PATTERN [NOTES]; remove-rule RULE_ID")
+    cat_parser.add_argument("action", choices=["run", "recheck", "flags", "rules", "add-rule", "remove-rule", "stats"])
+    cat_parser.add_argument("values", nargs="*", help="add-rule CATEGORY PATTERN [NOTES]; remove-rule RULE_ID; recheck [CATEGORY]")
+    cat_parser.add_argument("--before", help="recheck: leave out emails done since this time, to go on with a stopped one")
     cat_parser.add_argument("--limit", type=int, help="run: stop after this many emails")
     cat_parser.add_argument("--force", action="store_true", help="run: decide again the emails done before")
     cat_parser.add_argument("--dry-run", action="store_true", help="run: decide, but write nothing; show the counts")

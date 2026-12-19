@@ -261,3 +261,72 @@ def test_summary():
     res = cats.summary()
     assert res["categorized"] == 1 and res["counts"]["receipts"] == 1 and res["starred_unknown"] == 1
     json.dumps(res)
+
+
+def test_not_rules_hold_back_the_ai(monkeypatch):
+    monkeypatch.setattr(cats, "own_addresses", lambda: {"me@home.test"})
+    add_emails(
+        ("a", "News <n@mail.news.test>", "me@home.test", "Meeting", "x", None),
+        ("b", "me@home.test", "n@news.test", "Re: Meeting", "x", None),  # the user's own answer to it
+        ("c", "boss@news.test", "me@home.test", "Meeting", "x", None),  # another rule still turns it on
+        ("d", "friend@home.test", "me@home.test, n@news.test", "Meeting", "x", None),  # not from there
+    )
+    rule = cats.add_rule("news.test", "not-work")
+    assert rule["category"] == "not_work" and rule["id"] in {r["id"] for r in cats.list_rules()}
+    cats.add_rule("boss@news.test", "work")
+    cats.categorize(classifier=FakeAI())
+    assert {i: r["work"] for i, r in rows().items()} == {"a": False, "b": False, "c": True, "d": True}
+    assert rows()["a"]["by_ai"] == ["work"] and rows()["a"]["by_rule"] == ["not_work"]
+    cats.remove_rule(rule["id"])
+    assert cats.apply_rules()["changed"] == 3
+    assert all(r["work"] for r in rows().values())
+    for bad in ("not-starred", "not-holidays", "not_"):
+        with pytest.raises(ValueError):
+            cats.add_rule("news.test", bad)
+
+
+class StrictAI(FakeAI):
+    def ask(self, prompt):
+        if cats.STRICT["work"] in prompt:
+            self.prompts.append(prompt)
+            return {"error": "x"} if "Broken" in prompt else {"work": "Crew" in prompt}
+        return super().ask(prompt)
+
+
+def test_work_is_confirmed_with_a_stricter_question():
+    add_emails(
+        ("a", "a@crew.test", "me@home.test", "Meeting Crew", "x", None),
+        ("b", "b@shop.test", "me@home.test", "Meeting Your order", "x", None),
+        ("c", "c@odd.test", "me@home.test", "Meeting Broken", "x", None),
+        ("d", "d@example.org", "me@home.test", "Meeting", "x", None),
+    )
+    cats.add_rule("example.org", "work")
+    cats.categorize(classifier=FakeAI())  # says yes to both questions
+    assert all(r["work"] for r in rows().values())
+
+    ai = StrictAI()
+    assert cats.recheck("work", classifier=ai, dry_run=True)["turned_off"] == 1 and rows()["b"]["work"]
+    res = cats.recheck("work", classifier=ai, parallel=2)
+    assert (res["checked"], res["kept"], res["turned_off"], res["failed"]) == (3, 1, 1, 1)  # not the one a rule decides
+    got = rows()
+    assert {i: r["work"] for i, r in got.items()} == {"a": True, "b": False, "c": True, "d": True}
+    assert got["b"]["receipts"] and got["b"]["by_ai"] == ["receipts"]  # the rest stays
+    cats.apply_rules()
+    assert rows()["b"]["work"] is False
+    with pytest.raises(ValueError):
+        cats.recheck("sales", classifier=ai)
+
+    cats.categorize(classifier=StrictAI(), force=True)  # new mail gets both questions at once
+    assert {i: r["work"] for i, r in rows().items()} == {"a": True, "b": False, "c": True, "d": True}
+
+
+def test_a_not_rule_for_an_address_beats_a_rule_for_its_domain():
+    add_emails(("a", "orders@shop.test", "me@home.test", "One", "x", None), ("b", "news@shop.test", "me@home.test", "Your order", "x", None),
+               ("c", "both@shop.test", "me@home.test", "Three", "x", None))
+    for pattern, category in (("shop.test", "receipts"), ("news@shop.test", "not-receipts"), ("news@shop.test", "marketing"),
+                              ("both@shop.test", "not-receipts"), ("both@shop.test", "receipts")):
+        cats.add_rule(pattern, category)
+    cats.categorize(classifier=FakeAI())
+    got = rows()
+    assert {i: r["receipts"] for i, r in got.items()} == {"a": True, "b": False, "c": True}
+    assert got["b"]["marketing"] and sorted(got["b"]["by_rule"]) == ["marketing", "not_receipts"]
