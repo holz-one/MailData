@@ -103,7 +103,7 @@ def create_tables(con: Optional[LakeConnection] = None) -> Dict[str, int]:
     found = _existing_tables(con)
     if len(found) < len(TABLES):
         created = con.client.create_project(
-            config.DUCKLAKE_DATABASE_PROJECT, "MailData database", "Live tables of the MailData app"
+            config.DUCKLAKE_DATABASE_PROJECT, "MailBoxData", "Mail files and tables of the MailData app"
         )
         if created.get("status") != "success":
             raise LakeError(f"Could not create project {config.DUCKLAKE_DATABASE_PROJECT}: {created.get('error')}")

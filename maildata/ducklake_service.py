@@ -10,8 +10,9 @@ import logging
 from datetime import datetime, timezone, timedelta
 from typing import Any, Callable, Dict, List, Optional
 
+from maildata import config
 from maildata.config import get_ducklake_client, DUCKLAKE_BASE_URL, DUCKLAKE_PROJECT
-from maildata.db import get_db
+from maildata.db import TABLES, get_db
 from maildata.warehouse_import import WarehouseImportError, import_files, warehouse_path
 
 logger = logging.getLogger("maildata.ducklake_service")
@@ -32,7 +33,7 @@ def sanitize_category_table(category: Optional[str]) -> str:
     if not cat:
         return "unclassified"
     clean = re.sub(r"[^a-z0-9_]+", "_", cat).strip("_")
-    return clean or "unclassified"
+    return f"{clean}_mail" if clean in TABLES else clean or "unclassified"  # never one of the live tables
 
 
 def _project_relative(path: str) -> str:
@@ -41,10 +42,16 @@ def _project_relative(path: str) -> str:
 
 
 def emails_source(tables: List[Dict[str, Any]]) -> str:
-    """SQL for a subquery over every category table, or over an empty one when there are none yet."""
+    """
+    SQL for a subquery over the archived emails: those marked as archived in the live table when that is in
+    DuckLake, and otherwise every category table, or an empty one when there are none yet.
+    """
+    if config.DATABASE == "ducklake":
+        columns = ", ".join("NULL::VARCHAR AS archived_at" if c == "archived_at" else c for c in EMAIL_COLUMNS)
+        return f'(SELECT {columns} FROM silver."{config.DUCKLAKE_DATABASE_PROJECT}"."emails" WHERE is_archived)'
     names = sorted(
         t["table_name"] for t in tables
-        if t.get("tier", "silver") == "silver" and "mbox_source" in {c.get("name") for c in t.get("schema") or []}
+        if t.get("tier", "silver") == "silver" and t["table_name"] not in TABLES and "mbox_source" in {c.get("name") for c in t.get("schema") or []}
     )
     if not names:
         columns = ", ".join(f"NULL::VARCHAR AS {c}" for c in EMAIL_COLUMNS)
@@ -127,6 +134,8 @@ def query_lakehouse(sql_query: str) -> Dict[str, Any]:
 
 
 def _all_emails(client) -> str:
+    if config.DATABASE == "ducklake":
+        return emails_source([])
     details = client.get_project_details(files_limit=0)
     return emails_source((details.get("project") or {}).get("tables") or [])
 
@@ -144,7 +153,11 @@ def get_lakehouse_emails(
     client = get_ducklake_client(timeout=30)
     where_clauses = []
 
-    if category and category.strip():
+    if config.DATABASE == "ducklake":
+        table_source = emails_source([])
+        if category and category.strip():
+            where_clauses.append("category = '" + category.strip().replace("'", "''") + "'")
+    elif category and category.strip():
         table_source = _table(sanitize_category_table(category))
     else:
         table_source = _all_emails(client)
@@ -285,6 +298,9 @@ def archive_emails_to_ducklake(
     Archives emails and/or .mbox files from local storage to DuckLake Lakehouse & Warehouse.
     Messages that are already in a category table, even under another category, are not added again.
 
+    When the live tables are in DuckLake already, the rows are only marked as archived: a copy would say the
+    same thing twice, and delete_from_local_db is ignored, as it would delete the only full copy.
+
     Args:
         email_ids: Specific list of email IDs to archive.
         older_than_months: Filter emails older than N months (e.g. 1, 3, 6, 12, 24).
@@ -300,6 +316,8 @@ def archive_emails_to_ducklake(
         Summary dict containing counts of archived emails, uploaded files, and status.
     """
     client = get_ducklake_client(timeout=60)
+    in_lake = config.DATABASE == "ducklake"
+    delete_from_local_db = delete_from_local_db and not in_lake
     con = get_db(read_only=True)
 
     conditions = []
@@ -391,9 +409,11 @@ def archive_emails_to_ducklake(
         records_by_category.setdefault(cat_tbl, []).append(rec)
 
     # Write records into their respective category tables on DuckLake
-    archived_count = 0
+    archived_count = total_emails if in_lake else 0
     skipped_count = 0
-    details = client.get_project_details(files_limit=0)
+    details = {"project": {"tables": []}} if in_lake else client.get_project_details(files_limit=0)
+    if in_lake:
+        records_by_category = {}
     if not isinstance((details.get("project") or {}).get("tables"), list):
         # Without the list of tables every message would look new
         raise RuntimeError(f"Nothing was archived: could not read DuckLake's tables: {details.get('error', 'unknown error')}")
@@ -468,7 +488,11 @@ def archive_emails_to_ducklake(
     finally:
         con_write.close()
 
-    summary_msg = f"Successfully moved {archived_count} email(s) and {uploaded_files_count} raw file(s) to DuckLake."
+    summary_msg = (
+        f"Marked {archived_count} email(s) as archived; {uploaded_files_count} raw file(s) are in the Warehouse."
+        if in_lake else
+        f"Successfully moved {archived_count} email(s) and {uploaded_files_count} raw file(s) to DuckLake."
+    )
     if skipped_count:
         summary_msg += f" {skipped_count} email(s) were already archived and were not added again."
     if file_errors:

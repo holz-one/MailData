@@ -20,7 +20,7 @@ class FakeDuckLake:
         return {"status": "online"}
 
     def get_project_details(self, project_id=None, files_limit=None):
-        files = ["default/maildata/me@example.com/2024/01/02/m.mbox", "maildata/MailBoxData/old.mbox"]
+        files = ["default/mailboxdata/me@example.com/2024/01/02/m.mbox", "mailboxdata/MailBoxData/old.mbox"]
         return {"project": {"tables": self.tables, "raw_files": [{"relative_path": f} for f in files], "stats": {}}}
 
     def query(self, sql):
@@ -96,9 +96,9 @@ def test_queries_use_silver_tables(ducklake):
     get_lakehouse_emails(limit=5)
     get_lakehouse_emails(limit=5, category="Work")
     every, work = ducklake.queries[0], ducklake.queries[2]
-    assert 'silver."maildata"."work"' in every and 'silver."maildata"."marketing_sales"' in every
+    assert 'silver."mailboxdata"."work"' in every and 'silver."mailboxdata"."marketing_sales"' in every
     assert "UNION ALL BY NAME" in every and "notes" not in every
-    assert 'FROM silver."maildata"."work"' in work and "UNION" not in work
+    assert 'FROM silver."mailboxdata"."work"' in work and "UNION" not in work
 
 
 def test_queries_before_anything_is_archived(ducklake):

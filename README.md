@@ -195,17 +195,17 @@ MailData features three autonomous local AI agents operating against your local 
 MailData features native zero-dependency integration with the remote **Orange Pi RV2 DuckLake Analytical Lakehouse and Warehouse** service (`https://ducklake.lab.holz.one`), scoped to project partition `maildata`.
 
 ### Lakehouse Architecture & Capabilities
-* **Category-Partitioned Parquet Tables (`<category>.parquet`):** Structured email metadata (IDs, senders, recipients, dates, categorized classifications, clean bodies, security flags) is vectorized into high-speed columnar Parquet files organized by email category (e.g., `marketing_sales.parquet`, `work.parquet`, `finance.parquet`). This enables partition-level querying and isolated lifecycle management.
+* **Category-Partitioned Parquet Tables (`<category>.parquet`):** Structured email metadata (IDs, senders, recipients, dates, categorized classifications, clean bodies, security flags) is vectorized into high-speed columnar Parquet files organized by email category (e.g., `marketing_sales.parquet`, `work.parquet`, `finance.parquet`). This enables partition-level querying and isolated lifecycle management. With `MAILDATA_DATABASE=ducklake` the emails are in DuckLake already, so archiving only marks them as archived and makes no copies.
 * **Warehouse Raw File Storage:** Backups of raw single-message and folder `.mbox` files are stored byte-for-byte in the project's Warehouse folder as `[email]/[year]/[month]/[day]/msg_*.mbox`. Attachments are extracted next to them, in `msg_*/`.
 * **Local Disk Reclaim ("Move" Mode):** Users can optionally select "Move & Delete Local Files" during archival. Successfully committed items are persisted on DuckLake, and the local `.mbox` files are safely removed from disk to reclaim local drive capacity.
 * **Vectorized DuckDB SQL Analytics:** The **DuckDB SQL Console** tab in the web UI allows direct analytical queries against DuckLake compute engine with execution timing in milliseconds and one-click CSV export:
   ```sql
-  -- Query a specific category table (e.g. Marketing & Sales)
-  SELECT category, COUNT(*) as cnt FROM silver.maildata.marketing_sales GROUP BY category;
+  -- Emails per category
+  SELECT category, COUNT(*) as cnt FROM silver.mailboxdata.emails GROUP BY category;
 
-  -- Several categories together
+  -- Archived emails per month
   SELECT date[:7] as month, COUNT(*) as cnt
-  FROM (SELECT * FROM silver.maildata.marketing_sales UNION ALL BY NAME SELECT * FROM silver.maildata.work)
+  FROM silver.mailboxdata.emails WHERE is_archived
   GROUP BY month ORDER BY month DESC;
   ```
 * **Selection-Based Archival:**
@@ -304,7 +304,8 @@ tables alone, and `--force` converts again what was done before.
 | `subscription` | recurring subscriptions and memberships, and mailing lists you joined |
 
 * **Rules come first.** An address or domain that always turns a category on, when it is the sender or a recipient.
-  A domain includes its subdomains. The older whitelist rules count too (`personal` there means `family`).
+  A domain includes its subdomains. The older whitelist rules count too (`personal` there means `family`),
+  except those for your own accounts: nearly all mail is addressed to one of them.
 * **Then the local AI** (Ollama: `LOCAL_CLASSIFIER_MODEL`, or `gemma2:9b`, with `qwen2.5:7b` if that fails) decides
   every category but `starred_flagged`, from the sender, recipient, subject, the first 2,000 characters of the
   Markdown, and the attachments' names. A rule's category stays on whatever the AI says. `by_rule` and `by_ai` record
@@ -339,7 +340,7 @@ The older single `category` column and its agent are still there; the web app's 
 | | `duckdb` (default) | `ducklake` |
 |---|---|---|
 | For | one user on one computer | any number of users and computers |
-| Where | `databases/emails.duckdb` | project `maildata_db` in DuckLakeHouse, over https |
+| Where | `databases/emails.duckdb` | project `mailboxdata` in DuckLakeHouse, over https |
 | Mail files | `MailBoxData/` | newly synced mail is also sent to the Warehouse, so everyone can open it |
 
 ```bash
@@ -583,7 +584,7 @@ The **Server Email Browser** provides a zero-latency, direct IMAP interface for 
   * **Archived Emails Browser:** Filter and search through emails archived in DuckLake with detail inspector modal.
   * **Archive & Move Hub:** Bulk transfer emails and `.mbox` files by age threshold (older than 3m, 6m, 1y, 2y), category, or mailbox source, with optional local `.mbox` deletion.
   * **Warehouse Explorer:** Browse exact RFC 822 `.mbox` raw files stored in the DuckLake warehouse with raw line preview and deletion capabilities.
-  * **DuckDB SQL Query Console:** Vectorized analytical SQL editor executing live queries against category tables (e.g. `silver.maildata.marketing_sales`) with preset queries and CSV export.
+  * **DuckDB SQL Query Console:** Vectorized analytical SQL editor executing live queries against the archived emails with preset queries and CSV export.
 * **Email Detail (`/emails/<id>`):**
   * Clean text view by default with collapsible quoted reply history.
   * Formatted HTML view in an isolated sandbox with zero script execution.

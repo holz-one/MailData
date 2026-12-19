@@ -141,6 +141,24 @@ def test_changing_rules_needs_no_ai():
     assert got["b"]["work"] is True  # what the AI said stays
 
 
+def test_own_address_in_the_whitelist_is_not_family(monkeypatch):
+    monkeypatch.setattr("maildata.config.get_configured_accounts", lambda: [{"username": "Me@home.test"}])
+    con = db.get_db()
+    db.upsert(con, "email_whitelist", [{"id": f"t_{n}", "pattern": p, "type": "email", "category": "personal"}
+                                       for n, p in (("me", "me@home.test"), ("mum", "mum@home.test"))])
+    con.close()
+    try:
+        add_emails(("a", "shop@store.test", "me@home.test", "Hi", "x", None), ("b", "mum@home.test", "me@home.test", "Hi", "x", None))
+        cats.categorize(classifier=FakeAI())
+        assert (rows()["a"]["family"], rows()["b"]["family"]) == (False, True)
+        shown = {r["pattern"] for r in cats.list_rules()}
+        assert "mum@home.test" in shown and "me@home.test" not in shown
+    finally:
+        con = db.get_db()
+        con.execute("DELETE FROM email_whitelist WHERE id IN ('t_me', 't_mum')")
+        con.close()
+
+
 def test_rules_reject_what_they_cannot_set():
     with pytest.raises(ValueError):
         cats.add_rule("example.org", "starred")

@@ -259,7 +259,7 @@ def _check_destination(client) -> None:
     """Stops unless the server keeps MailBoxData as this project's own top-level folder."""
     details = client.get_project_details(files_limit=0)
     if "project" not in details:
-        created = client.create_project(DUCKLAKE_PROJECT, "MailData")
+        created = client.create_project(DUCKLAKE_PROJECT, "MailBoxData", "Mail files and tables of the MailData app")
         details = client.get_project_details(files_limit=0) if created.get("status") == "success" else details
     if "project" not in details:
         raise WarehouseImportError(str(details.get("error") or details))
