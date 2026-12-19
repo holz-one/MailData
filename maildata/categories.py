@@ -4,7 +4,8 @@ Categories for each email, as true/false columns in the email_categories table.
 - Rules: an address or domain that always turns a category on, when it is the sender or a recipient
   (category_rules, and the older email_whitelist rules whose category has a match here).
 - "Not" rules, such as not_work: the AI can't turn that category on for mail from the address or domain,
-  or for mail the user sent to it. Another rule still can.
+  or for mail the user sent to it. Another rule still can, unless it is for a whole domain and the "not"
+  rule is for one address there.
 - The local AI (Ollama) decides every category except starred_flagged. A rule's category stays on
   whatever the AI says. Categories in STRICT only stay on if the AI confirms them when asked about them alone.
 - starred_flagged comes from the mail server: the \\Flagged flag, recorded when mail is archived, or
@@ -132,14 +133,15 @@ def addresses(*headers: Optional[str]) -> List[str]:
 
 
 def rule_categories(rules: List[Dict[str, str]], sender: Optional[str], recipient: Optional[str], own: Optional[set] = None) -> List[str]:
-    found = []
+    found: Dict[str, bool] = {}  # category -> whether a rule for one address says so, not only one for a domain
     people, senders = addresses(sender, recipient), addresses(sender)
     others = people if (own_addresses() if own is None else own).intersection(senders) else senders  # who a "not" rule is about
     for rule in rules:
         among = others if rule["category"].startswith("not_") else people
-        if rule["category"] not in found and any(match_whitelist_rule(a, rule) for a in among):
-            found.append(rule["category"])
-    return found
+        exact = rule["type"] == "email"
+        if not found.get(rule["category"]) and any(match_whitelist_rule(a, rule) for a in among):
+            found[rule["category"]] = found.get(rule["category"], False) or exact
+    return [c for c, exact in found.items() if exact or not found.get(f"not_{c}")]
 
 
 def decide(by_ai: Iterable[str], by_rule: Iterable[str]) -> Dict[str, bool]:

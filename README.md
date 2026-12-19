@@ -312,6 +312,7 @@ tables alone, and `--force` converts again what was done before.
   which said what, so changing a rule needs no AI.
 * **"Not" rules**, such as `not-work`, stop the AI from turning a category on for mail from an address or domain, or for
   mail you sent to it. Use them for bulk senders, with another rule for where their mail does belong.
+  Where rules disagree, one that turns a category on wins, except that one address beats its whole domain.
 * **`work` is asked about twice.** The AI says yes to it too easily, so a second, stricter question has to confirm it.
 * **Starred and folders** come from the mail server, as the stored mail doesn't record them: archiving records
   each message's folder and flags in `email_server_state`, and `maildata categories flags` asks the servers, read-only,

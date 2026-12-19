@@ -318,3 +318,15 @@ def test_work_is_confirmed_with_a_stricter_question():
 
     cats.categorize(classifier=StrictAI(), force=True)  # new mail gets both questions at once
     assert {i: r["work"] for i, r in rows().items()} == {"a": True, "b": False, "c": True, "d": True}
+
+
+def test_a_not_rule_for_an_address_beats_a_rule_for_its_domain():
+    add_emails(("a", "orders@shop.test", "me@home.test", "One", "x", None), ("b", "news@shop.test", "me@home.test", "Your order", "x", None),
+               ("c", "both@shop.test", "me@home.test", "Three", "x", None))
+    for pattern, category in (("shop.test", "receipts"), ("news@shop.test", "not-receipts"), ("news@shop.test", "marketing"),
+                              ("both@shop.test", "not-receipts"), ("both@shop.test", "receipts")):
+        cats.add_rule(pattern, category)
+    cats.categorize(classifier=FakeAI())
+    got = rows()
+    assert {i: r["receipts"] for i, r in got.items()} == {"a": True, "b": False, "c": True}
+    assert got["b"]["marketing"] and sorted(got["b"]["by_rule"]) == ["marketing", "not_receipts"]
