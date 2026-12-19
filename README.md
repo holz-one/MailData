@@ -282,6 +282,54 @@ maildata markdown                                        # everything; run it ag
 It only adds files: the mailboxes and attachments in the Warehouse stay as they are. `--no-silver` leaves the
 tables alone, and `--force` converts again what was done before.
 
+### Categories
+
+`email_categories` has one row per email and a true/false column for each category. Several can be true at once.
+
+| Column | Means |
+|---|---|
+| `work` | your job or business: employer, colleagues, clients, projects |
+| `bank` | bank accounts and cards: statements, transfers, alerts |
+| `finance` | taxes, investments, crypto, loans, insurance, credit, pensions |
+| `marketing` | promotional mail sent in bulk: company newsletters, ads, announcements |
+| `sales` | selling something now: sales, discounts, quotes, a salesperson's pitch |
+| `receipts` | proof of a purchase: order confirmations, receipts, paid invoices, shipping |
+| `school` | school, college or university |
+| `family` | family members and family matters |
+| `services` | services you have an account with: utilities, phone, apps, government, health, password resets |
+| `starred_flagged` | starred or flagged on the mail server; empty if the server no longer has the message |
+| `spam` | unwanted bulk mail |
+| `scams` | phishing, fraud, fake invoices, extortion |
+| `jobs` | job alerts, applications, recruiters, interviews |
+| `subscription` | recurring subscriptions and memberships, and mailing lists you joined |
+
+* **Rules come first.** An address or domain that always turns a category on, when it is the sender or a recipient.
+  A domain includes its subdomains. The older whitelist rules count too (`personal` there means `family`).
+* **Then the local AI** (Ollama: `LOCAL_CLASSIFIER_MODEL`, or `gemma2:9b`, with `qwen2.5:7b` if that fails) decides
+  every category but `starred_flagged`, from the sender, recipient, subject, the first 2,000 characters of the
+  Markdown, and the attachments' names. A rule's category stays on whatever the AI says. `by_rule` and `by_ai` record
+  which said what, so changing a rule needs no AI.
+* **Starred and folders** come from the mail server, as the stored mail doesn't record them: archiving records
+  each message's folder and flags in `email_server_state`, and `maildata categories flags` asks the servers, read-only,
+  about the mail stored before. A message in a Junk folder is pointed out to the AI.
+
+```bash
+maildata categories add-rule work example.com        # and: add-rule school example.edu, add-rule family name@example.net
+maildata categories rules                            # list them; remove-rule RULE_ID
+maildata categories flags                            # starred and folders from the mail servers, read-only
+maildata categories run --limit 50 --dry-run         # what it would decide for 50 emails, without saving
+maildata categories run                              # everything not done; run it again to go on where it stopped
+maildata categories run --parallel 4                 # about twice as fast, if Ollama runs with OLLAMA_NUM_PARALLEL=4
+maildata categories stats
+```
+
+```sql
+SELECT e.date, e.sender, e.subject FROM emails e JOIN email_categories c ON c.email_id = e.id
+WHERE c.receipts AND NOT c.scams ORDER BY e.date DESC;
+```
+
+The older single `category` column and its agent are still there; the web app's category pages use it for now.
+
 ---
 
 ## One User or More: DuckDB and DuckLake
@@ -643,6 +691,9 @@ maildata archive --account hotmail_binholz_hotmail_com --limit 25
 
 # Ingest mbox archives into PostgreSQL
 maildata postgres --dir ./MailBoxData --dbname maildata
+
+# True/false categories per email from rules and the local AI (see Categories above)
+maildata categories run --limit 50 --dry-run
 ```
 
 ---

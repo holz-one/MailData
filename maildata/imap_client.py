@@ -228,7 +228,7 @@ class IMAPSyncClient:
             import hashlib
 
             for mid in target_ids:
-                status, data = self.client.fetch(mid, "(RFC822)")
+                status, data = self.client.fetch(mid, "(FLAGS RFC822)")
                 if status != "OK" or not data:
                     continue
 
@@ -287,6 +287,9 @@ class IMAPSyncClient:
                         "thread_id": record_id,
                         "thread_depth": 0,
                     }])
+                    from maildata.categories import fetch_flags, record_state, state_row
+
+                    record_state(con, [state_row(record_id, self.account.get("id") or self.username, folder, fetch_flags(data))])
                     stored_files.append(rel_mbox_path)
                     inserted_count += 1
                 except Exception as insert_err:
