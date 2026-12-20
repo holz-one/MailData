@@ -267,6 +267,7 @@ def rescan_emails_with_ai(
     Updates DuckDB in batches and reports live progress.
     """
     from maildata.db import get_db, get_whitelist, is_sender_whitelisted
+    from maildata.mail_text import attachment_text, join_text
     import gc
 
     con = get_db(read_only=False)
@@ -315,10 +316,11 @@ def rescan_emails_with_ai(
         suspicious_count = 0
         reclassified_count = 0
 
+        files = attachment_text(con, [r[0] for r in rows])
         for idx, (eid, sender, subject, body) in enumerate(rows):
             sender_str = sender or ""
             subj_str = subject or "(No Subject)"
-            body_str = body or ""
+            body_str = join_text(body, files.get(eid, ""), 2500)
 
             # Check whitelist first
             whitelisted, rule = is_sender_whitelisted(sender_str, whitelist)

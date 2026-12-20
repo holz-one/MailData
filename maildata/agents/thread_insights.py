@@ -7,9 +7,16 @@
 import logging
 from typing import Optional, Dict, Any, List, Callable
 from maildata.agents.base import BaseAgent
+from maildata.mail_text import join_text
 from maildata.db import get_db, upsert_thread_summary
 
 logger = logging.getLogger("maildata.agents.thread_insights")
+
+
+# Mail sent in bulk is not a conversation
+BULK = ("marketing", "sales", "subscription", "spam", "scams")
+OLD_BULK = ("marketing_sales", "newsletters", "subscriptions", "scam_fraud")  # in the older single category column
+NOT_BULK = f"id NOT IN (SELECT email_id FROM email_categories WHERE {' OR '.join(BULK)})"
 
 
 class ThreadInsightsAgent(BaseAgent):
@@ -42,10 +49,7 @@ class ThreadInsightsAgent(BaseAgent):
             return {}
 
         # Exclude marketing and advertising emails from generating thread insights
-        EXCLUDED_CATEGORIES = {"marketing_sales", "newsletters", "subscriptions", "spam", "scam_fraud"}
-        msg_categories = {str(m.get("category") or "").lower() for m in messages if m.get("category")}
-        # If thread consists solely of marketing/advertising/promotional messages, skip
-        if msg_categories and msg_categories.issubset(EXCLUDED_CATEGORIES):
+        if all({*BULK, *OLD_BULK} & {*(m.get("categories") or [m.get("category")])} for m in messages):
             logger.debug("Skipping thread insights for marketing/advertising thread: %s", thread_id)
             return {}
 
@@ -61,9 +65,8 @@ class ThreadInsightsAgent(BaseAgent):
         for idx, m in enumerate(messages, 1):
             sender = m.get("sender", "Unknown")
             date = m.get("date", "")
-            body = (m.get("clean_body") or m.get("body") or "").strip()
             # Truncate individual messages for context efficiency
-            short_body = body[:1200]
+            short_body = join_text(m.get("clean_body") or m.get("body") or "", m.get("attachment_text") or "", 1200)
             dialogue_lines.append(f"--- Message #{idx} [From: {sender} | Date: {date}] ---\n{short_body}\n")
 
         conversation_text = "\n".join(dialogue_lines)
@@ -140,34 +143,34 @@ Return ONLY a valid JSON object matching this schema:
         con = get_db(read_only=True)
         try:
             if mode == "unprocessed":
-                query = """
+                query = f"""
                     SELECT e.thread_id, COUNT(*) as cnt
                     FROM emails e
                     LEFT JOIN thread_summaries ts ON e.thread_id = ts.thread_id
-                    WHERE e.thread_id IS NOT NULL AND e.thread_id != '' AND ts.thread_id IS NULL
+                    WHERE e.thread_id IS NOT NULL AND e.thread_id != '' 
                       AND e.mbox_source LIKE 'MailBoxData/%'
-                      AND (e.category IS NULL OR e.category NOT IN ('marketing_sales', 'newsletters', 'subscriptions', 'spam', 'scam_fraud'))
+                      AND {NOT_BULK}
                     GROUP BY e.thread_id
-                    HAVING cnt > 1
+                    HAVING cnt > 1 AND coalesce(max(ts.email_count), 0) < cnt  -- new, or grown since
                     ORDER BY cnt DESC
                 """
             elif mode == "all":
-                query = """
+                query = f"""
                     SELECT thread_id, COUNT(*) as cnt
                     FROM emails
                     WHERE thread_id IS NOT NULL AND thread_id != ''
                       AND mbox_source LIKE 'MailBoxData/%'
-                      AND (category IS NULL OR category NOT IN ('marketing_sales', 'newsletters', 'subscriptions', 'spam', 'scam_fraud'))
+                      AND {NOT_BULK}
                     GROUP BY thread_id
                     ORDER BY cnt DESC
                 """
             else:  # 'multi_message' (default)
-                query = """
+                query = f"""
                     SELECT thread_id, COUNT(*) as cnt
                     FROM emails
                     WHERE thread_id IS NOT NULL AND thread_id != ''
                       AND mbox_source LIKE 'MailBoxData/%'
-                      AND (category IS NULL OR category NOT IN ('marketing_sales', 'newsletters', 'subscriptions', 'spam', 'scam_fraud'))
+                      AND {NOT_BULK}
                     GROUP BY thread_id
                     HAVING cnt > 1
                     ORDER BY cnt DESC

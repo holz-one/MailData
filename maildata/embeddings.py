@@ -1,5 +1,5 @@
-import json
-import numpy as np
+from datetime import datetime, timezone
+
 import requests
 from sklearn.feature_extraction.text import HashingVectorizer
 from maildata.config import (
@@ -9,6 +9,7 @@ from maildata.config import (
     EMBEDDING_PROVIDER
 )
 from maildata.db import get_db, upsert
+from maildata.mail_text import attachment_text, join_text
 
 EMBEDDING_DIM = 768
 GEMINI_EMBED_URL = "https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:batchEmbedContents"
@@ -61,7 +62,7 @@ def get_embedding_provider() -> str:
             return "local-hashing"
 
     # Check Gemini API
-    if GEMINI_API_KEY:
+    if GEMINI_API_KEY and prov_setting == "gemini":
         return "gemini:text-embedding-004"
 
     return "local-hashing"
@@ -174,8 +175,8 @@ def get_embeddings_for_texts(texts: list[str]) -> tuple[list[list[float]], str]:
         if embeddings and len(embeddings) == len(texts):
             return embeddings, f"ollama/{model_name}"
 
-    # 2. Try Gemini API
-    if GEMINI_API_KEY:
+    # 2. The cloud, only if EMBEDDING_PROVIDER=gemini asks for it: this is the text of the user's mail
+    if GEMINI_API_KEY and EMBEDDING_PROVIDER.lower() == "gemini":
         gemini_embs = generate_gemini_embeddings(texts)
         if gemini_embs and len(gemini_embs) == len(texts):
             return gemini_embs, "gemini-text-embedding-004"
@@ -190,67 +191,113 @@ def get_single_embedding(text: str) -> list[float]:
     return vecs[0] if vecs else [0.0] * EMBEDDING_DIM
 
 
-def index_emails_batch(limit: int = 100) -> int:
+INDEX_CHARS = 2000
+
+
+def index_emails(limit: int | None = None, ids: list[str] | None = None, rebuild: bool = False, progress=None) -> int:
     """
-    Finds emails that don't have embeddings yet and generates embeddings in batches.
+    Makes emails findable by meaning: subject, text and attachments. Does those that have no vector yet,
+    or only these ids. rebuild also does again those made by another model than the one in use now.
     """
+    model = active_model()
+    if not model:
+        raise RuntimeError("No embedding model is available: start Ollama")
     con = get_db(read_only=False)
     try:
-        missing = con.execute("""
-            SELECT e.id, e.subject, SUBSTRING(e.body, 1, 500)
-            FROM emails e
-            LEFT JOIN email_embeddings ee ON e.id = ee.email_id
-            WHERE ee.email_id IS NULL
-            LIMIT ?;
-        """, [limit]).fetchall()
-
-        if not missing:
-            return 0
-
-        email_ids = [row[0] for row in missing]
-        texts = [f"{row[1] or ''}\n{row[2] or ''}".strip() for row in missing]
-
-        embeddings, model_name = get_embeddings_for_texts(texts)
-
-        upsert(con, "email_embeddings", [
-            {"email_id": eid, "embedding": emb, "model": model_name} for eid, emb in zip(email_ids, embeddings)
-        ])
-
-        return len(email_ids)
+        todo, args = "ee.email_id IS NULL", []
+        if rebuild:
+            todo, args = "(ee.email_id IS NULL OR ee.model IS DISTINCT FROM ?)", [model]
+        if ids is not None:
+            todo += " AND e.id IN (SELECT unnest(?::VARCHAR[]))"
+            args.append(list(ids))
+        source = f"FROM emails e LEFT JOIN email_embeddings ee ON e.id = ee.email_id WHERE {todo}"
+        total = con.execute(f"SELECT count(*) {source}", args).fetchone()[0]
+        total = min(total, limit) if limit else total
+        done = 0
+        while done < total:
+            page = con.execute(
+                f"SELECT e.id, e.subject, substr(coalesce(nullif(e.clean_body, ''), e.body, ''), 1, {INDEX_CHARS}) {source} "
+                f"ORDER BY e.id LIMIT {min(500, total - done)}", args).fetchall()
+            if not page:
+                break
+            files = attachment_text(con, [r[0] for r in page])
+            texts = [f"{subject or ''}\n{join_text(body, files.get(eid, ''), INDEX_CHARS)}".strip() for eid, subject, body in page]
+            vectors = []
+            for i in range(0, len(texts), 64):
+                part = _embed(texts[i:i + 64], model)
+                if not part or len(part) != len(texts[i:i + 64]):
+                    raise RuntimeError(f"{model} gave no answer")
+                vectors += part
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            upsert(con, "email_embeddings", [{"email_id": r[0], "embedding": v, "model": model, "created_at": now} for r, v in zip(page, vectors)])
+            done += len(page)
+            if progress:
+                progress(done, total, f"Indexed with {model}")
+        return done
     finally:
         con.close()
 
 
+def index_emails_batch(limit: int = 100) -> int:
+    """Indexes some of the emails that have no vector yet."""
+    return index_emails(limit=limit)
+
+
+def _plain_name(model: str | None) -> str:
+    """Older rows name the same model in two ways: 'ollama/embeddinggemma-2' and 'embeddinggemma-2'."""
+    return (model or "").removeprefix("ollama/").removesuffix(":latest")
+
+
+def active_model() -> str:
+    """The model new mail is indexed with, or "" if there is none. The cloud is only used if EMBEDDING_PROVIDER asks for it."""
+    provider = EMBEDDING_PROVIDER.lower()
+    if provider in ("none", "hashing"):
+        return "local-hashing-768"
+    if provider == "gemini":
+        return "gemini-text-embedding-004" if GEMINI_API_KEY else ""
+    up, model = check_ollama_available()
+    return model if up else ""
+
+
+def _embed(texts: list[str], model: str) -> list[list[float]] | None:
+    if model == "local-hashing-768":
+        return generate_local_hashing_embeddings(texts)
+    if model == "gemini-text-embedding-004":
+        return generate_gemini_embeddings(texts) if EMBEDDING_PROVIDER.lower() == "gemini" else None
+    return generate_ollama_embeddings(texts, model=model)
+
+
 def vector_search(query_text: str, limit: int = 20) -> list[dict]:
     """
-    Performs cosine similarity vector search over email embeddings in DuckDB.
+    The emails closest in meaning. Vectors of different models can't be compared, so the question is put to
+    each model that indexed mail, and the results are merged by their place in each list.
     """
-    query_vector = get_single_embedding(query_text)
+    cols = ["id", "mbox_source", "date", "sender", "recipient", "subject", "body_snippet", "btc_wallets", "category", "model", "similarity_score"]
     con = get_db(read_only=True)
     try:
-        results = con.execute("""
-            SELECT 
-                e.id, 
-                e.mbox_source,
-                e.date,
-                e.sender, 
-                e.recipient,
-                e.subject, 
-                SUBSTRING(e.body, 1, 250) as body_snippet,
-                e.btc_wallets,
-                e.category,
-                ee.model,
-                array_cosine_similarity(ee.embedding::FLOAT[768], ?::FLOAT[768]) AS similarity_score
-            FROM emails e
-            JOIN email_embeddings ee ON e.id = ee.email_id
-            ORDER BY similarity_score DESC
-            LIMIT ?;
-        """, [query_vector, limit]).fetchall()
-
-        cols = [
-            "id", "mbox_source", "date", "sender", "recipient", 
-            "subject", "body_snippet", "btc_wallets", "category", "model", "similarity_score"
-        ]
-        return [dict(zip(cols, r)) for r in results]
+        names: dict[str, list] = {}
+        for (model,) in con.execute("SELECT DISTINCT model FROM email_embeddings").fetchall():
+            names.setdefault(_plain_name(model), []).append(model)
+        asked = [(spellings, vector[0]) for model, spellings in names.items() if (vector := _embed([query_text], model))]
+        if not asked:
+            return []
+        # One pass over the vectors, each compared with the question as its own model sees it
+        cases, places, args, values = [], [], [], []
+        for n, (spellings, vector) in enumerate(asked):
+            cases.append(f"WHEN coalesce(model, '') IN ({','.join('?' * len(spellings))}) THEN {n}")
+            places.append(f"WHEN {n} THEN array_cosine_similarity(embedding::FLOAT[768], ?::FLOAT[768])")
+            args += [s or "" for s in spellings]
+            values.append(vector)
+        rows = con.execute(f"""
+            WITH known AS (SELECT email_id, model, embedding, CASE {' '.join(cases)} END AS kind FROM email_embeddings),
+            scored AS (SELECT email_id, model, kind, CASE kind {' '.join(places)} END AS score FROM known WHERE kind IS NOT NULL),
+            best AS MATERIALIZED (
+                SELECT *, row_number() OVER (PARTITION BY kind ORDER BY score DESC) AS place FROM scored
+                QUALIFY place <= ? ORDER BY place, score DESC LIMIT ?)
+            SELECT e.id, e.mbox_source, e.date, e.sender, e.recipient, e.subject,
+                   substr(coalesce(nullif(e.clean_body, ''), e.body), 1, 250), e.btc_wallets, e.category, best.model, best.score
+            FROM best JOIN emails e ON e.id = best.email_id ORDER BY best.place, best.score DESC
+        """, [*args, *values, limit, limit]).fetchall()
+        return [dict(zip(cols, row)) for row in rows]
     finally:
         con.close()

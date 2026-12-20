@@ -121,7 +121,7 @@
             <i class="fa-solid fa-plug text-slate-400"></i> Test
           </button>
           <button onclick="openSmartArchiveModal('{{ acc.id }}')" class="py-2 px-3 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition flex items-center justify-center gap-1.5 shadow-sm">
-            <i class="fa-solid fa-box-archive text-indigo-200"></i> Archive & Purge
+            <i class="fa-solid fa-box-archive text-indigo-200"></i> Save mail
           </button>
         </div>
         <div id="status-{{ acc.id }}" class="text-[11px] font-mono text-center min-h-[16px]"></div>
@@ -141,25 +141,18 @@
       <div class="flex items-center justify-between pb-3 border-b border-slate-800">
         <h3 class="text-sm font-bold text-white flex items-center gap-2">
           <i class="fa-solid fa-box-archive text-indigo-400"></i>
-          <span id="archive-modal-title">Smart Archival & Server Purge</span>
+          <span id="archive-modal-title">Save mail</span>
         </h3>
         <button onclick="closeSmartArchiveModal()" class="text-slate-400 hover:text-white">&times;</button>
       </div>
 
       <div class="mt-4 space-y-4 text-xs">
         <div class="bg-indigo-950/30 border border-indigo-500/30 rounded-lg p-3 text-indigo-300">
-          <p class="font-semibold text-white mb-1.5 flex items-center gap-1.5">
-            <i class="fa-solid fa-list-ol text-indigo-400"></i>
-            <span>Strict Priority Archival Pipeline:</span>
+          <p class="text-[11px] text-slate-300">
+            Saves mail that is not saved yet, the oldest first: Junk, Deleted, Archive, Inbox, then Sent.
+            New mail is sorted into categories and added to its conversations.
           </p>
-          <ol class="list-decimal list-inside space-y-1 text-[11px] text-slate-300 pl-1">
-            <li><span class="text-amber-300 font-semibold">Junk / Spam:</span> Priority 1 &mdash; Extortion, phishing & scam intelligence scan.</li>
-            <li><span class="text-rose-300 font-semibold">Deleted / Trash:</span> Priority 2 &mdash; Archive deleted items before purging.</li>
-            <li><span class="text-purple-300 font-semibold">Archive:</span> Priority 3 &mdash; Existing server archives into single-mbox tree.</li>
-            <li><span class="text-emerald-300 font-semibold">Oldest Inbox:</span> Priority 4 &mdash; Oldest emails first to reclaim server space.</li>
-            <li><span class="text-sky-300 font-semibold">Sent Messages:</span> Priority 5 &mdash; Outbound personal/work correspondence.</li>
-          </ol>
-          <p class="text-[10px] text-slate-400 mt-2 italic">* Other custom folders are only archived when selected below.</p>
+          <p class="text-[10px] text-slate-400 mt-2 italic">Other folders only when you choose one below.</p>
         </div>
 
         <div class="space-y-3">
@@ -167,14 +160,14 @@
           <div>
             <label class="block text-[11px] font-medium text-slate-400 mb-1">Target Folder(s)</label>
             <select id="archive-folder-select" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
-              <option value="__priority__" selected>Auto: Default Priority Pipeline (Junk &rarr; Deleted &rarr; Archive &rarr; Inbox &rarr; Sent)</option>
+              <option value="__priority__" selected>Auto (Junk &rarr; Deleted &rarr; Archive &rarr; Inbox &rarr; Sent)</option>
             </select>
-            <p class="text-[10px] text-slate-500 mt-1">Select "Auto" to run the strict 5-folder priority sequence, or pick a specific folder.</p>
+            <p class="text-[10px] text-slate-500 mt-1">Choose "Auto" for all of these, or one folder.</p>
           </div>
 
           <div class="grid grid-cols-2 gap-3">
             <div>
-              <label class="block text-[11px] font-medium text-slate-400 mb-1">Max Emails Per Folder</label>
+              <label class="block text-[11px] font-medium text-slate-400 mb-1">Emails per folder</label>
               <select id="archive-max-emails" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
                 <option value="25">25 emails</option>
                 <option value="50" selected>50 emails</option>
@@ -182,40 +175,31 @@
                 <option value="200">200 emails</option>
               </select>
             </div>
-            <div>
-              <label class="block text-[11px] font-medium text-slate-400 mb-1">AI Classifier Model</label>
-              <select id="archive-ai-model" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
-                <option value="gemma2:9b" selected>Gemma 2 (9B) - Local</option>
-                <option value="qwen2.5:7b">Qwen 2.5 (7B) - Local</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="text-[11px] text-slate-400 bg-slate-950 p-2.5 rounded border border-slate-800">
-            <span class="text-slate-300 font-semibold">Format:</span> Saved as individual single-email <code>.mbox</code> files in <code>MailBoxData/[account]/YYYY/MM/DD/</code> with full vector embeddings and conversation threading.
           </div>
         </div>
 
         <!-- Deletion & Safety Options -->
         <div class="bg-slate-950 p-3.5 rounded-lg border border-slate-800 space-y-2">
           <label class="flex items-center space-x-2.5 cursor-pointer">
-            <input type="checkbox" id="policy-delete-server" checked class="rounded bg-slate-900 border-rose-700 text-rose-600 focus:ring-0">
-            <span class="text-rose-300 font-medium">Remove from server mailbox after single-mbox archive (Purge & Expunge)</span>
+            <input type="checkbox" id="policy-delete-server" checked onchange="setSaveLabel()" class="rounded bg-slate-900 border-rose-700 text-rose-600 focus:ring-0">
+            <span class="text-rose-300 font-medium">Move to the mail server's Trash once the saved copy is checked. Starred emails stay</span>
           </label>
           <label class="flex items-center space-x-2.5 cursor-pointer">
             <input type="checkbox" id="policy-dry-run" class="rounded bg-slate-900 border-slate-700 text-indigo-600 focus:ring-0">
-            <span class="text-amber-300">Dry Run Mode (Preview count only, don't write files or delete)</span>
+            <span class="text-amber-300">Only count the emails: save and move nothing</span>
           </label>
         </div>
 
+        {% with choice_id = "policy-categories" %}{% include "_category_choice.html" %}{% endwith %}
+
         <div id="archive-modal-feedback" class="text-xs font-mono min-h-[20px] p-2 rounded bg-slate-950/60 border border-slate-800">
-          Ready to archive matching messages.
+          Ready.
         </div>
 
         <div class="flex items-center justify-end space-x-3 pt-3 border-t border-slate-800">
           <button onclick="closeSmartArchiveModal()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded-lg">Cancel</button>
           <button id="archive-btn-execute" onclick="executeSmartArchive()" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg flex items-center shadow-sm">
-            <i class="fa-solid fa-play mr-1.5"></i> Run Archival & Purge
+            <i class="fa-solid fa-play mr-1.5"></i> <span id="archive-btn-label">Save &amp; Move to Trash</span>
           </button>
         </div>
       </div>
@@ -489,12 +473,12 @@ let currentArchiveAccId = null;
 function openSmartArchiveModal(accId) {
   const acc = ACCOUNTS.find(a => a.id === accId) || {};
   currentArchiveAccId = accId;
-  document.getElementById('archive-modal-title').textContent = `Archive & Purge: ${acc.name || accId}`;
-  document.getElementById('archive-modal-feedback').textContent = 'Ready to archive matching messages.';
+  document.getElementById('archive-modal-title').textContent = `Save mail: ${acc.name || accId}`;
+  document.getElementById('archive-modal-feedback').textContent = 'Ready.';
 
   // Populate folder select dropdown
   const folderSelect = document.getElementById('archive-folder-select');
-  folderSelect.innerHTML = '<option value="__priority__" selected>Auto: Default Priority Pipeline (Junk → Deleted → Archive → Inbox → Sent)</option>';
+  folderSelect.innerHTML = '<option value="__priority__" selected>Auto (Junk → Deleted → Archive → Inbox → Sent)</option>';
 
   if (acc.folder_stats && acc.folder_stats.length) {
     acc.folder_stats.forEach(f => {
@@ -513,6 +497,11 @@ function openSmartArchiveModal(accId) {
   }
 
   document.getElementById('smart-archive-modal').classList.remove('hidden');
+}
+
+function setSaveLabel() {
+  document.getElementById('archive-btn-label').textContent =
+    document.getElementById('policy-delete-server').checked ? 'Save & Move to Trash' : {{ save_label|tojson }};
 }
 
 function closeSmartArchiveModal() {
@@ -549,7 +538,6 @@ async function executeSmartArchive() {
   const folderSelectVal = document.getElementById('archive-folder-select').value;
   const targetFolders = (folderSelectVal === '__priority__') ? null : [folderSelectVal];
   const maxEmails = parseInt(document.getElementById('archive-max-emails').value) || 50;
-  const model = document.getElementById('archive-ai-model').value || 'gemma2:9b';
   const deleteFromServer = document.getElementById('policy-delete-server').checked;
   const dryRun = document.getElementById('policy-dry-run').checked;
 
@@ -558,7 +546,7 @@ async function executeSmartArchive() {
 
   btn.disabled = true;
   feedback.className = 'text-xs font-mono text-indigo-400';
-  feedback.textContent = 'Enqueuing smart archival & AI scan...';
+  feedback.textContent = 'Starting...';
 
   try {
     const res = await fetch(`/api/accounts/${currentArchiveAccId}/smart-archive`, {
@@ -569,13 +557,13 @@ async function executeSmartArchive() {
         delete_from_server: deleteFromServer,
         dry_run: dryRun,
         max_emails: maxEmails,
-        model: model,
+        categories: deleteFromServer ? chosenCategories('policy-categories') : [],
       })
     });
     const data = await res.json();
     if (data.success) {
       closeSmartArchiveModal();
-      showToast('success', 'Archival Queued', data.message);
+      showToast('success', 'Started', data.message);
       toggleJobDrawer(true);
       fetchJobsAndUpdateUI();
     } else {
@@ -584,7 +572,7 @@ async function executeSmartArchive() {
     }
   } catch (err) {
     feedback.className = 'text-xs font-mono text-rose-400';
-    feedback.textContent = '✗ Network error during archival';
+    feedback.textContent = '✗ Network error';
   } finally {
     btn.disabled = false;
   }

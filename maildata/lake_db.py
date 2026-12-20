@@ -96,11 +96,13 @@ def _existing_tables(con: LakeConnection) -> Dict[str, int]:
 
 
 def create_tables(con: Optional[LakeConnection] = None) -> Dict[str, int]:
-    """Creates the project and whichever tables are missing. Returns the rows in those that existed."""
-    from maildata.db import TABLES, create_table_sql
+    """Creates the project, and whichever tables and columns are missing. Returns the rows in tables that existed."""
+    from maildata.db import TABLES, create_table_sql, update_table
 
     con = con or LakeConnection()
     found = _existing_tables(con)
+    for table in found:
+        update_table(con, table)
     if len(found) < len(TABLES):
         created = con.client.create_project(
             config.DUCKLAKE_DATABASE_PROJECT, "MailBoxData", "Mail files and tables of the MailData app"
@@ -133,7 +135,7 @@ def _fingerprint_sql(table: str) -> str:
 
     parts = []
     for name, (kind, _) in TABLES[table].items():
-        value = f'"{name}"::{"FLOAT[]" if kind.startswith("FLOAT[") else kind}::VARCHAR'
+        value = f'"{name}"::{kind}::VARCHAR'
         parts.append(f"coalesce(md5({value}), '-')")
     return f"SELECT count(*), coalesce(bit_xor(md5_number(concat({', '.join(parts)}))), 0)::VARCHAR FROM {table}"
 
@@ -142,11 +144,11 @@ def copy_local_database(replace: bool = False, progress: Optional[Callable[[str]
     """
     Copies every table of the local database to DuckLake, then compares each one by checksum.
 
-    The local file is only read. It is kept open for writing meanwhile, so that another
+    The local file keeps its rows; it only gets columns it lacks. It is kept open for writing meanwhile, so that another
     MailData process can't add mail to it that would then be missing from the copy.
     Returns the number of rows per table.
     """
-    from maildata.db import TABLES
+    from maildata.db import TABLES, update_table
 
     say = progress or (lambda _: None)
     try:
@@ -172,14 +174,12 @@ def copy_local_database(replace: bool = False, progress: Optional[Callable[[str]
                 if table not in present:
                     copied[table] = 0
                     continue
+                update_table(local, table)
                 want = local.execute(_fingerprint_sql(table)).fetchone()
                 say(f"Copying {table}: {want[0]:,} rows")
                 if want[0]:
                     file = Path(tmp) / f"{table}.parquet"
-                    columns = ", ".join(
-                        f'"{c}"::FLOAT[] AS "{c}"' if kind.startswith("FLOAT[") else f'"{c}"'
-                        for c, (kind, _) in TABLES[table].items()
-                    )
+                    columns = ", ".join(f'"{c}"' for c in TABLES[table])
                     local.execute(f"COPY (SELECT {columns} FROM {table}) TO '{file}' (FORMAT parquet, COMPRESSION zstd)")
                     sent = con.client.upload_table_file(
                         table, str(file), mode="append", project_id=config.DUCKLAKE_DATABASE_PROJECT

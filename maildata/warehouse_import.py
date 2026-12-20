@@ -1,9 +1,13 @@
 """
 Imports local mailboxes, with their attachments extracted, into the DuckLake Warehouse.
 
-Local:      MailBoxData/<user>_AT_<domain>/<YYYY>/<MM>/<DD>/<file>.mbox
-Warehouse:  MailBoxData/<email>/<YYYY>/<MM>/<DD>/<file>.mbox
-            MailBoxData/<email>/<YYYY>/<MM>/<DD>/<file>/<attachment>
+The files are the same on this computer and in the Warehouse, so that moving there is only a copy:
+
+    MailBoxData/<email>/<YYYY>/<MM>/<DD>/<file>.mbox
+    MailBoxData/<email>/<YYYY>/<MM>/<DD>/<file>/<attachment>, and the Markdown and JSON (see mail_markdown)
+
+In the tables, mbox_source names a mailbox as MailBoxData/<user>_AT_<domain>/<YYYY>/<MM>/<DD>/<file>.mbox,
+in both databases. Older versions also had that folder name on this computer: such files are still found.
 
 MailBoxData is a top-level Warehouse folder, /srv/Warehouse/MailBoxData. The server has to be told
 that it belongs to this project, with storage.project_folders in its server.yaml.
@@ -16,9 +20,11 @@ interrupted import carries on where it stopped.
 import email
 import hashlib
 import io
+import json
 import logging
 import os
 import re
+import shutil
 import sqlite3
 import tarfile
 import time
@@ -38,7 +44,7 @@ from maildata.config import (
 )
 from maildata.db import get_db
 from maildata.migrator import sanitize_folder_name
-from maildata.mail_markdown import mailbox_files
+from maildata.mail_markdown import FORMAT, NOT_CONVERTED_YET, mailbox_files
 from maildata.parser import extract_attachments
 
 logger = logging.getLogger("maildata.warehouse_import")
@@ -75,6 +81,19 @@ def warehouse_path(mbox_source: str) -> Optional[str]:
     """Where a local mailbox file lives in the Warehouse, or None if it isn't in the MailBoxData layout."""
     match = _LOCAL_PATH.match(str(mbox_source or ""))
     return f"{MAIL_ROOT}/{account_email(match[1])}/{match[2]}" if match else None
+
+
+def local_file(mbox_source: str) -> Path:
+    """Where a mailbox belongs on this computer: the same path as in the Warehouse."""
+    return BASE_DIR / (warehouse_path(mbox_source) or str(mbox_source))
+
+
+def find_local(mbox_source: str) -> Optional[Path]:
+    """The mailbox's file on this computer, also if an older version put it there. None if it isn't here."""
+    for path in (local_file(mbox_source), BASE_DIR / str(mbox_source)):
+        if path.is_file():
+            return path
+    return None
 
 
 def safe_attachment_name(name: str, taken: Iterable[str] = ()) -> str:
@@ -126,19 +145,20 @@ def mailbox_attachment_parts(data: bytes) -> List[Tuple[str, bytes, str]]:
 
 
 def find_mailboxes(account: Optional[str] = None, year: Optional[str] = None) -> List[str]:
-    """Local mailbox files, relative to the project folder, optionally for one address and year."""
+    """The mailboxes on this computer, as mbox_source names them, optionally for one address and year."""
     root = BASE_DIR / MAIL_ROOT
     found = []
     for folder, _, files in os.walk(root):
-        for name in files:
-            rel = (Path(folder) / name).relative_to(BASE_DIR).as_posix()
+        for file in files:
+            rel = (Path(folder) / file).relative_to(BASE_DIR).as_posix()
             match = _LOCAL_PATH.match(rel)
             if not match or (year and not match[2].startswith(f"{year}/")):
                 continue
             if account and account.lower() not in (match[1].lower(), account_email(match[1])):
                 continue
-            found.append(rel)
-    return sorted(found)
+            name = sanitize_folder_name(match[1]) if "@" in match[1] else match[1]
+            found.append(f"{MAIL_ROOT}/{name}/{match[2]}")
+    return sorted(set(found))
 
 
 def _indexed_sources() -> set:
@@ -171,7 +191,7 @@ class Manifest:
 
     @staticmethod
     def _stamp(path: str) -> Tuple[int, int]:
-        st = os.stat(BASE_DIR / path)
+        st = os.stat(find_local(path) or local_file(path))
         return st.st_size, st.st_mtime_ns
 
     def content_sha(self, path: str) -> str:
@@ -180,7 +200,7 @@ class Manifest:
         row = self.db.execute("SELECT size, mtime, sha FROM content WHERE path = ?", (path,)).fetchone()
         if row and row[:2] == stamp:
             return row[2]
-        data = (BASE_DIR / path).read_bytes()
+        data = find_local(path).read_bytes()
         if data.startswith(b"From "):
             data = data.partition(b"\n")[2]
         sha = hashlib.sha256(data).hexdigest()
@@ -203,7 +223,7 @@ class Manifest:
     def unsent(self) -> List[str]:
         """Mail that still has to be sent, after forgetting what was sent or no longer exists here."""
         rows = self.db.execute("SELECT path FROM unsent WHERE target = ? ORDER BY path", (self.target,)).fetchall()
-        waiting = [p for (p,) in rows if (BASE_DIR / p).is_file() and not self.is_imported(p)]
+        waiting = [p for (p,) in rows if find_local(p) and not self.is_imported(p)]
         done = {p for (p,) in rows} - set(waiting)
         self.db.executemany("DELETE FROM unsent WHERE target = ? AND path = ?", [(self.target, p) for p in done])
         self.db.commit()
@@ -271,6 +291,142 @@ def _check_destination(client) -> None:
         )
 
 
+def prepare(path: str, data: bytes, converter, markdown: bool = True) -> Tuple[Dict[str, bytes], Optional[Dict[str, Any]], List[str], str]:
+    """
+    Everything kept of one mailbox, as {Warehouse path: content}: the mailbox, its attachments, and
+    their Markdown and JSON. Also its metadata, the paths of the attachments as sent, and a problem or "".
+    """
+    remote, problem = warehouse_path(path), ""
+    try:
+        attachments = mailbox_attachment_parts(data)
+    except Exception as exc:  # malformed mail: still keep the message itself
+        attachments, problem = [], f"Attachments could not be read: {exc}"
+    folder = remote.removesuffix(".mbox")
+    originals = [f"{folder}/{name}" for name, _, _ in attachments]
+    files = {remote: data, **{f"{folder}/{name}": content for name, content, _ in attachments}}
+    meta = None
+    if markdown:
+        try:
+            extra, meta = mailbox_files(remote, data, attachments, remote.split("/")[1], converter)
+            files.update(extra)
+            meta["mbox_source"] = path
+        except Exception as exc:  # the mail itself is still kept
+            logger.warning("No Markdown for %s: %s", path, exc)
+    return files, meta, originals, problem
+
+
+def read_prepared(path: str, data: bytes) -> Optional[Tuple[Dict[str, bytes], Dict[str, Any], List[str], str]]:
+    """What prepare() gives, from the files prepare_local() left on this computer. None unless complete and intact."""
+    remote = warehouse_path(path)
+    folder = remote.removesuffix(".mbox")
+    stem = PurePosixPath(folder).name
+    try:
+        meta = json.loads((BASE_DIR / folder / f"{stem}.json").read_bytes())
+        if meta["format"] != FORMAT or meta["mbox_sha256"] != hashlib.sha256(data).hexdigest():
+            return None
+        files = {remote: data}
+        names = [meta["body"]["file"], f"{stem}.json"]
+        for item in meta["attachments"]:
+            names += [n for n in (item["name"], item["markdown"]) if n]
+            if item["note"] == NOT_CONVERTED_YET:
+                return None
+        if any("/" in n or n in (".", "..") for n in names):
+            return None
+        for name in names:
+            files[f"{folder}/{name}"] = (BASE_DIR / folder / name).read_bytes()
+        if any(hashlib.sha256(files[f"{folder}/{i['name']}"]).hexdigest() != i["sha256"] for i in meta["attachments"]):
+            return None
+        meta["body_markdown"] = files[f"{folder}/{meta['body']['file']}"].decode().partition("\n")[2].strip("\n")
+        meta["attachment_markdown"] = {
+            i["name"]: files[f"{folder}/{i['markdown']}"].decode() for i in meta["attachments"] if i["markdown"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    meta.update(folder=folder, mbox_source=path)
+    return files, meta, [f"{folder}/{i['name']}" for i in meta["attachments"]], ""
+
+
+def prepare_local(paths: Iterable[str], con=None, body: bool = False, force: bool = False, progress: Progress = None) -> Dict[str, Any]:
+    """
+    Puts the same files beside each mailbox on this computer as the Warehouse has, and lists its attachments in
+    email_attachments. With body, emails.body becomes the Markdown. A mailbox an older version stored under
+    another folder name is moved to its place. What was prepared before is left as it is, unless force is set.
+    """
+    from maildata.db import init_db
+    from maildata.warehouse_markdown import write_silver
+
+    paths = list(paths)
+    totals: Dict[str, Any] = {"mailboxes": 0, "already_done": 0, "moved": 0, "attachments": 0, "converted": 0, "errors": {}}
+    if not paths:
+        return totals
+    if con is None:
+        init_db()
+    own = get_db() if con is None else None
+    converter, metas = _converter(), []
+
+    def flush():
+        if metas:
+            write_silver(con or own, metas, body=body)
+        metas.clear()
+
+    try:
+        for n, path in enumerate(paths, 1):
+            try:
+                file, place = find_local(path), local_file(path)
+                data = file.read_bytes()
+                if file != place:
+                    place.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(file, place)
+                    totals["moved"] += 1
+                    _remove_empty_folders(file)
+                done = None if force else read_prepared(path, data)
+                files, meta, _, problem = done or prepare(path, data, converter)
+                if problem:
+                    totals["errors"][path] = problem
+                if not done:
+                    write_files(files)
+                totals["already_done" if done else "mailboxes"] += 1
+                if meta:
+                    metas.append(meta)
+                    totals["attachments"] += len(meta["attachments"])
+                    totals["converted"] += len(meta["attachment_markdown"])
+            except Exception as exc:
+                totals["errors"][path] = f"{type(exc).__name__}: {exc}"
+            if len(metas) >= 200:
+                flush()
+            if progress and (n % 50 == 0 or n == len(paths)):
+                progress(n, len(paths), f"{totals['converted']:,} attachments converted")
+        flush()
+    finally:
+        if converter:
+            converter.close()
+        if own:
+            own.close()
+    return totals
+
+
+def write_files(files: Dict[str, bytes]) -> None:
+    """Writes {Warehouse path: content} under this computer's MailBoxData, each file whole or not at all."""
+    root = (BASE_DIR / MAIL_ROOT).resolve()
+    for name, data in files.items():
+        place = BASE_DIR / name
+        if root not in place.resolve().parents:
+            raise ValueError(f"Not inside {MAIL_ROOT}: {name}")
+        if place.is_file() and place.stat().st_size == len(data) and place.read_bytes() == data:
+            continue
+        place.parent.mkdir(parents=True, exist_ok=True)
+        part = place.with_name(f".{hashlib.sha256(name.encode()).hexdigest()[:12]}.part")
+        part.write_bytes(data)
+        os.replace(part, place)
+
+
+def _remove_empty_folders(file: Path) -> None:
+    for parent in list(file.parents)[:4]:  # day, month, year, account
+        try:
+            parent.rmdir()
+        except OSError:
+            break
+
+
 def import_files(
     paths: List[str],
     delete_local: bool = False,
@@ -335,30 +491,20 @@ def import_files(
     try:
         for i, path in enumerate(paths, 1):
             remote = warehouse_path(path)
-            if not remote or not (BASE_DIR / path).is_file():
+            if not remote or not find_local(path):
                 errors[path] = "Not found in the MailBoxData/<account>/<year>/<month>/<day>/ layout"
                 continue
             if not (force or delete_local) and manifest.is_imported(path):
                 totals["skipped"] += 1
                 continue
             stamp = manifest._stamp(path)
-            data = (BASE_DIR / path).read_bytes()
-            try:
-                attachments = mailbox_attachment_parts(data)
-            except Exception as exc:  # malformed mail: still keep the message itself
-                attachments = []
-                errors[path] = f"Attachments could not be read: {exc}"
-            folder = remote.removesuffix(".mbox")
-            files = {remote: data, **{f"{folder}/{name}": content for name, content, _ in attachments}}
-            originals.update(f"{folder}/{name}" for name, _, _ in attachments)
-            if markdown:
-                try:
-                    extra, meta = mailbox_files(remote, data, attachments, remote.split("/")[1], converter)
-                    files.update(extra)
-                    meta["mbox_source"] = path
-                    metas[path] = meta
-                except Exception as exc:  # the mail itself still goes
-                    logger.warning("No Markdown for %s: %s", path, exc)
+            data = find_local(path).read_bytes()
+            files, meta, names, problem = read_prepared(path, data) or prepare(path, data, converter, markdown)
+            originals.update(names)
+            if meta:
+                metas[path] = meta
+            if problem:
+                errors[path] = problem
             if len(members) + len(files) > BATCH_FILES or sum(map(len, members.values())) + len(data) > BATCH_BYTES:
                 flush()
             members.update(files)
@@ -431,7 +577,10 @@ def share_new_mail(paths: List[str]) -> str:
 
 def _delete_local(path: str):
     """Removes an imported mailbox and any date folders left empty, but never MailBoxData itself."""
-    file = BASE_DIR / path
+    file = find_local(path)
+    folder = file.with_suffix("")
+    if folder.is_dir():
+        shutil.rmtree(folder)  # its attachments and Markdown, made from the file and sent with it
     file.unlink()
     for parent in list(file.parents)[:3]:  # day, month, year
         try:
@@ -469,7 +618,7 @@ def import_mailboxes(
         if dry_run:
             result: Dict[str, Any] = {"status": "success", "mailboxes": len(waiting), "attachments": 0, "bytes": 0, "errors": {}}
             for i, path in enumerate(waiting, 1):
-                data = (BASE_DIR / path).read_bytes()
+                data = find_local(path).read_bytes()
                 try:
                     attachments = mailbox_attachments(data)
                 except Exception as exc:
@@ -488,6 +637,12 @@ def import_mailboxes(
         f"Already imported: {already:,}. Exact copies left out: {len(copies):,}. Problems: {len(result['errors']):,}."
     )
     return result
+
+
+def read_mailbox(mbox_source: str) -> Optional[bytes]:
+    """The mailbox's content, from this computer or else from the Warehouse."""
+    file = find_local(mbox_source)
+    return file.read_bytes() if file else read_warehouse_mailbox(mbox_source)
 
 
 def read_warehouse_mailbox(mbox_source: str, timeout: int = 10) -> Optional[bytes]:

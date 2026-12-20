@@ -76,8 +76,8 @@
           <span>{{ s.participants|length }} participant(s)</span>
         </div>
         <div>
-          <a href="{{ url_for('main.emails', search=s.subject[:30]) }}" class="text-indigo-400 hover:text-indigo-300 font-sans font-medium flex items-center gap-1">
-            <span>Browse Thread Emails</span>
+          <a href="{{ url_for('main.emails', thread=s.thread_id) }}" class="text-indigo-400 hover:text-indigo-300 font-sans font-medium flex items-center gap-1">
+            <span>Open conversation</span>
             <i class="fa-solid fa-arrow-right text-[10px]"></i>
           </a>
         </div>

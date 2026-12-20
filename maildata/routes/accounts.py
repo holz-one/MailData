@@ -1,7 +1,9 @@
 from flask import Blueprint, render_template, request, jsonify, redirect, url_for, flash
 from maildata.config import PROVIDER_PRESETS, get_configured_accounts, save_account
 from maildata.db import get_all_accounts, save_account_record
+from maildata import mail_store
 from maildata.imap_client import IMAPSyncClient
+from maildata.job_queue import job_queue
 
 accounts_bp = Blueprint("accounts", __name__)
 
@@ -160,7 +162,9 @@ def api_sync_account(acc_id):
 
     client = IMAPSyncClient(acc)
     synced_count, message = client.sync_folder(folder, max_emails=max_emails)
-    success = synced_count >= 0 and "error" not in message.lower()
+    success = synced_count >= 0 and not message.startswith("Sync error")
+    if client.new_ids:
+        job_queue.enqueue(name="Sort new mail into categories", func=mail_store.sort_new, kwargs={"ids": client.new_ids}, job_type="categories")
 
     return jsonify({
         "success": success,
@@ -173,7 +177,6 @@ def api_sync_account(acc_id):
 @accounts_bp.route("/api/accounts/<acc_id>/smart-archive", methods=["POST"])
 def api_smart_archive(acc_id):
     from maildata.archiver import run_smart_archival
-    from maildata.job_queue import job_queue
 
     configured = get_configured_accounts()
     acc = next((a for a in configured if a.get("id") == acc_id), None)
@@ -188,11 +191,14 @@ def api_smart_archive(acc_id):
         max_emails = int(data.get("max_emails", 50))
     except (ValueError, TypeError):
         max_emails = 50
-    model = data.get("model", "gemma2:9b").strip()
+    try:
+        categories = mail_store.clean_categories(data.get("categories"))
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
 
     # Enqueue in thread-safe JobQueue with live SSE progress tracking
     job_id = job_queue.enqueue(
-        name=f"Smart Archival & AI Scan ({acc.get('name')}): Spam -> Sent -> Oldest Inbox",
+        name=f"{'Save & Move to Trash' if delete_from_server else 'Save'} ({acc.get('name')})",
         func=run_smart_archival,
         kwargs={
             "account": acc,
@@ -200,7 +206,7 @@ def api_smart_archive(acc_id):
             "delete_from_server": delete_from_server,
             "dry_run": dry_run,
             "max_emails_per_folder": max_emails,
-            "model": model,
+            "categories": categories,
         },
         job_type="archive"
     )
@@ -208,7 +214,7 @@ def api_smart_archive(acc_id):
     return jsonify({
         "success": True,
         "job_id": job_id,
-        "message": f"Queued archival for {acc.get('name')}: Priority Spam -> Sent -> Oldest Inbox. Saving in single-mbox format with Gemma 2 AI scan and server purge."
+        "message": f"Started for {acc.get('name')}: Junk first, then Deleted, Archive, Inbox and Sent, the oldest mail first."
     })
 
 

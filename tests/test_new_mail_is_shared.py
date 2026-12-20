@@ -26,10 +26,8 @@ def warehouse(lake, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(wi, "get_ducklake_client", lambda timeout=45: server)
     monkeypatch.setattr(wi, "MANIFEST", tmp_path / "manifest.sqlite3")
     monkeypatch.setattr(wi.time, "sleep", lambda s: None)
-    for module in (wi, config, migrator, archival_agent, server_browser):
+    for module in (wi, config, migrator):
         monkeypatch.setattr(module, "BASE_DIR", tmp_path)
-    for module in (migrator, archiver, archival_agent, server_browser):
-        monkeypatch.setattr(module, "MAILBOX_DATA_DIR", tmp_path / "MailBoxData")
     for module in (archival_agent, server_browser):
         monkeypatch.setattr(module, "get_configured_accounts", lambda: [ACCOUNT])
 
@@ -40,8 +38,6 @@ def warehouse(lake, tmp_path, monkeypatch):  # noqa: F811
     imap.fetch.return_value = ("OK", [(b"1 (UID 7 RFC822)", RAW)])
     imap.uid.side_effect = lambda command, *a: ("OK", [b"7"] if command == "SEARCH" else [(b"1 (UID 7 RFC822)", RAW)])
     monkeypatch.setattr("imaplib.IMAP4_SSL", lambda *a, **k: imap)
-    monkeypatch.setattr(archiver, "analyze_with_ollama", lambda *a, **k: {"category": "personal"})
-    monkeypatch.setattr(archiver, "generate_ollama_embeddings", lambda texts: None)
     db.init_db()
     server.home = tmp_path
     return server
@@ -83,7 +79,7 @@ def test_fetched_mail_is_sent(warehouse, fetch):
     folder = stored.removesuffix(".mbox")
     name = folder.rsplit("/", 1)[-1]
     assert set(warehouse.files) == {stored, f"{folder}/a.png", f"{folder}/{name}.md", f"{folder}/{name}.json"}
-    assert warehouse.files[stored] == (warehouse.home / source).read_bytes()
+    assert warehouse.files[stored] == wi.local_file(source).read_bytes()
     # The attachment is listed in the silver table: a picture, so without Markdown
     rows = db.get_db().execute("SELECT id, mbox_source, name, markdown, note FROM email_attachments").fetchall()
     assert rows == [(f"{folder}/a.png", source, "a.png", None, "a picture: not converted")]
@@ -92,7 +88,7 @@ def test_fetched_mail_is_sent(warehouse, fetch):
 def test_failed_upload_is_tried_again_next_time(warehouse):
     warehouse.down = 99
     message = sync()
-    assert "will be sent next time" in message and "1 messages" in message
+    assert "will be sent next time" in message and "Saved 1 new" in message
     assert not warehouse.files and db.get_stats()["total_emails"] == 1
     warehouse.down = 0
     other = warehouse.home / "MailBoxData/me_AT_example_org/2024/03/06/new.mbox"

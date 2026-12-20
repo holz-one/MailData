@@ -9,6 +9,12 @@
   <!-- FontAwesome CDN -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   <script>
+    // The categories ticked in a _category_choice.html block
+    function chosenCategories(id) {
+      return Array.from(document.querySelectorAll(`#${id} input:checked`)).map(box => box.value);
+    }
+  </script>
+  <script>
     tailwind.config = {
       darkMode: 'class',
       theme: {
@@ -119,7 +125,7 @@
         </div>
         <div>
           <h2 class="text-sm font-bold text-white">Background Job Queue</h2>
-          <p class="text-[11px] text-slate-400">Archival, syncing & purge progress</p>
+          <p class="text-[11px] text-slate-400">Saving and syncing progress</p>
         </div>
       </div>
       <div class="flex items-center gap-1.5">

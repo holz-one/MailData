@@ -9,6 +9,7 @@ import re
 import uuid
 from typing import Optional, Dict, Any, List, Callable
 from maildata.agents.base import BaseAgent
+from maildata.mail_text import attachment_text, join_text
 from maildata.db import get_db, record_threat_finding, is_sender_whitelisted, update_rows
 from maildata.parser import locate_mbox_message
 from maildata.scam_detector import heuristic_scam_score, extract_ocr_from_email_attachments, get_cached_whitelist
@@ -288,12 +289,13 @@ Return ONLY a valid JSON object:
             threats_found = 0
             email_updates = []
 
+            files = attachment_text(con, [r[0] for r in rows])
             for idx, (eid, sender, subject, body, mbox_src, date) in enumerate(rows):
                 scan_res = self.scan_message(
                     email_id=eid,
                     sender=sender or "",
                     subject=subject or "(No Subject)",
-                    body=body or "",
+                    body=join_text(body, files.get(eid, ""), 2000),
                     mbox_source=mbox_src or "",
                     date=date or "",
                 )

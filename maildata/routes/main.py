@@ -4,7 +4,7 @@ from flask import Blueprint, render_template, request, abort, jsonify, send_file
 from maildata.db import (
     get_stats, get_emails, get_email_by_id, get_crypto_intelligence, 
     get_all_accounts, get_mailboxes_by_account, get_all_distinct_sources,
-    get_senders_summary, get_domains_summary, tag_emails, get_all_distinct_categories,
+    get_senders_summary, get_domains_summary, tag_emails, get_all_distinct_categories, get_attachment_texts,
     get_email_status_counts, get_scam_intelligence,
     get_whitelist, add_to_whitelist, remove_from_whitelist, apply_whitelist_to_existing_emails,
     get_timeline_years, get_timeline_months, get_timeline_days, get_category_groups
@@ -50,6 +50,8 @@ def emails():
     if status not in ("all", "unarchived", "archived", "scam", "suspicious"):
         status = "all"
     has_wallets = request.args.get("has_wallets") == "1"
+    thread = request.args.get("thread", "").strip() or None
+    conversations = request.args.get("view") == "conversations" and not thread
     search = request.args.get("search", "").strip() or None
 
     offset = (page - 1) * per_page
@@ -64,6 +66,8 @@ def emails():
         year=year,
         month=month,
         day=day,
+        thread=thread,
+        conversations=conversations,
     )
 
     total_pages = max(1, (total + per_page - 1) // per_page)
@@ -85,6 +89,8 @@ def emails():
         day=day or "",
         status=status,
         has_wallets=has_wallets,
+        thread=thread or "",
+        view="conversations" if conversations else "",
         search=search or "",
         all_sources=all_sources,
         status_counts=status_counts,
@@ -124,6 +130,7 @@ def email_detail(email_id):
         has_raw=raw_msg is not None,
         thread_messages=thread_messages,
         thread_summary=thread_summary,
+        attachment_texts=[a for a in get_attachment_texts(email_id) if a["markdown"]],
         sec_meta=sec_meta,
     )
 
@@ -306,7 +313,7 @@ def api_archive_by_target():
     data = request.get_json() or {}
     target_type = data.get("type", "sender")
     target = data.get("target")
-    category = data.get("category", "marketing_sales")
+    category = data.get("category", "")
     delete_from_server = bool(data.get("delete_from_server", True))
 
     if not target:
@@ -332,14 +339,14 @@ def api_archive_by_target():
         "success": True,
         "job_id": job_id,
         "queued": True,
-        "message": f"Archival job queued for {target} ({category})"
+        "message": f"Started for {target}"
     })
 
 
 @main_bp.route("/api/accounts/purge-archived", methods=["POST"])
 def api_purge_archived_from_server():
     """
-    Enqueues background task to connect to configured IMAP servers and remove any email that has already been archived.
+    Enqueues a background task that moves mail that is stored already to the mail servers' Trash.
     """
     from maildata.archiver import purge_archived_from_server
     from maildata.job_queue import job_queue
@@ -348,7 +355,7 @@ def api_purge_archived_from_server():
         return jsonify(purge_archived_from_server())
 
     job_id = job_queue.enqueue(
-        name="Purge Archived Emails from Mail Server",
+        name="Move Stored Mail to Trash",
         func=purge_archived_from_server,
         job_type="purge_server"
     )
@@ -356,7 +363,7 @@ def api_purge_archived_from_server():
         "success": True,
         "job_id": job_id,
         "queued": True,
-        "message": "Server purge job queued for background execution."
+        "message": "Started: each stored copy is checked before its email is moved to Trash."
     })
 
 
@@ -557,8 +564,8 @@ def api_timeline():
 @main_bp.route("/categories")
 def categories():
     category_groups = get_category_groups()
-    total_emails = sum(c["count"] for c in category_groups)
-    suspicious_total = sum(c["suspicious_count"] for c in category_groups)
+    counts = get_email_status_counts()  # an email can be in several categories
+    total_emails, suspicious_total = counts["total"], counts["suspicious"]
     return render_template(
         "categories.html",
         category_groups=category_groups,

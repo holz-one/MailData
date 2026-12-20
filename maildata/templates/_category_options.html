@@ -1,0 +1,11 @@
+{# The options of a category filter. older: tags from before the categories #}
+{% for name, label in mail_categories %}
+  <option value="{{ name }}" {% if category == name %}selected{% endif %}>{{ label }}</option>
+{% endfor %}
+<option value="{{ unsorted }}" {% if category == unsorted %}selected{% endif %}>{{ category_labels[unsorted] }}</option>
+{% set older = categories | reject('in', category_labels) | list %}
+{% if older %}
+<optgroup label="Older tags">
+  {% for cat in older %}<option value="{{ cat }}" {% if category == cat %}selected{% endif %}>{{ cat }}</option>{% endfor %}
+</optgroup>
+{% endif %}

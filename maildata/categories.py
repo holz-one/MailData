@@ -24,6 +24,7 @@ from email.utils import getaddresses
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from maildata.db import get_db, init_db, match_whitelist_rule, update_rows, upsert
+from maildata.mail_text import attachment_names, attachment_text, join_text
 
 logger = logging.getLogger("maildata.categories")
 
@@ -51,6 +52,37 @@ MEANING = {
     "jobs": "finding work: job alerts, job postings, applications, recruiters, interviews, job offers",
     "subscription": "a recurring subscription or membership (renewal, plan, billing, trial ending), or a mailing list the user signed up for",
 }
+
+UNSORTED = "uncategorized"  # mail that is in none of them, as a choice in the app
+
+# How the app shows them: (name, icon, colour)
+LOOKS = {
+    "work": ("Work", "fa-briefcase", "emerald"),
+    "bank": ("Bank", "fa-building-columns", "blue"),
+    "finance": ("Finance", "fa-coins", "cyan"),
+    "marketing": ("Marketing", "fa-bullhorn", "purple"),
+    "sales": ("Sales", "fa-tags", "amber"),
+    "receipts": ("Receipts", "fa-receipt", "green"),
+    "school": ("School", "fa-graduation-cap", "lime"),
+    "family": ("Family", "fa-user-group", "sky"),
+    "services": ("Services", "fa-gears", "teal"),
+    "starred_flagged": ("Starred / flagged", "fa-star", "orange"),
+    "spam": ("Spam", "fa-dumpster", "rose"),
+    "scams": ("Scams", "fa-triangle-exclamation", "red"),
+    "jobs": ("Jobs", "fa-user-tie", "indigo"),
+    "subscription": ("Subscription", "fa-arrows-rotate", "pink"),
+    UNSORTED: ("In no category", "fa-circle-question", "slate"),
+}
+
+
+def condition(category: str, column: str = "id") -> tuple:
+    """(SQL, parameters) for the emails in a category, in none, or with a tag of the older single category column."""
+    if category in CATEGORIES:
+        return f"{column} IN (SELECT email_id FROM email_categories WHERE {category})", []
+    if category == UNSORTED:
+        return f"{column} NOT IN (SELECT email_id FROM email_categories WHERE {' OR '.join(CATEGORIES)})", []
+    return "category = ?", [category]
+
 
 # What the AI is asked on its own before one of these is turned on, as it says yes too easily otherwise
 STRICT = {
@@ -313,6 +345,62 @@ class Classifier:
 # ---------------------------------------------------------------------------
 # Categorising the emails table
 # ---------------------------------------------------------------------------
+# The older single category column (emails.category) has its own names for these. The first that applies is used
+OLD_LABELS = {
+    "scams": "scam_fraud", "spam": "junk", "work": "work", "bank": "banking", "receipts": "receipts", "finance": "finance",
+    "school": "education", "family": "personal", "jobs": "job-alerts", "subscription": "subscriptions",
+    "marketing": "marketing_sales", "sales": "marketing_sales", "services": "services",
+}
+
+
+def old_label(categories: Iterable[str]) -> str:
+    return next((label for name, label in OLD_LABELS.items() if name in categories), "unclassified")
+
+
+def turn_on(con, ids: List[str], category: str) -> None:
+    """Puts emails in a category because the user said so. Rules and the AI's other answers stay."""
+    if category not in AI_CATEGORIES:
+        raise ValueError(f"Not a category that can be set: {category}")
+    said = {r[0]: r[1] or [] for r in _by_ids(con, "SELECT email_id, by_ai FROM email_categories WHERE email_id IN ({})", ids)}
+    upsert(con, "email_categories", [{"email_id": i, category: True, "by_ai": sorted({*said.get(i, []), category})} for i in ids])
+
+
+def apply_rules_to_new(con, ids: List[str]) -> None:
+    """Gives new emails the categories the rules decide, without the AI. categorize() adds what the AI says later."""
+    rules, own = load_rules(con), own_addresses()
+    states = _states(con, ids)
+    rows = []
+    for email_id, sender, recipient in _by_ids(con, "SELECT id, sender, recipient FROM emails WHERE id IN ({})", ids):
+        by_rule = rule_categories(rules, sender, recipient, own)
+        state = states.get(email_id)
+        rows.append({"email_id": email_id, **decide([], by_rule), "by_rule": by_rule,
+                     "starred_flagged": ("\\Flagged" in (state[1] or [])) if state else None})
+    upsert(con, "email_categories", rows)
+
+
+def categories_of(ids: Iterable[str], con=None) -> Dict[str, List[str]]:
+    """{email id: the categories that are on}"""
+    own = None if con else get_db(read_only=True)
+    try:
+        return {r[0]: [c for c, on in zip(CATEGORIES, r[1:]) if on] for r in _by_ids(
+            con or own, f"SELECT email_id, {', '.join(CATEGORIES)} FROM email_categories WHERE email_id IN ({{}})", list(ids))}
+    finally:
+        if own:
+            own.close()
+
+
+def _by_ids(con, sql: str, ids: List[str]) -> List[tuple]:
+    rows: List[tuple] = []
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        rows += con.execute(sql.format(",".join("?" * len(part))), part).fetchall()
+    return rows
+
+
+def _states(con, ids: List[str]) -> Dict[str, tuple]:
+    return {r[0]: (r[1], r[2]) for r in _by_ids(con, "SELECT email_id, folders, flags FROM email_server_state WHERE email_id IN ({})", ids)}
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
@@ -333,11 +421,13 @@ def categorize(
     classifier: Optional[Any] = None,
     progress: Optional[Callable[[int, int, str], None]] = None,
     parallel: int = 1,
+    ids: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
     Sets the categories of emails that have none yet (or all, with force), in pages, resuming where it
     stopped. dry_run decides them but writes nothing, and returns the counts. parallel is how many emails
     the AI is asked about at once; it only helps if Ollama runs with OLLAMA_NUM_PARALLEL set as high.
+    ids: only these emails.
     """
     init_db()
     classifier = classifier or Classifier(model)
@@ -352,6 +442,9 @@ def categorize(
         else:
             todo_sql = "c.email_id IS NULL OR c.version IS NULL OR c.version < ?"
             todo_args = [VERSION]
+        if ids is not None:
+            todo_sql = f"({todo_sql}) AND e.id IN (SELECT unnest(?::VARCHAR[]))"
+            todo_args.append(list(ids))
         total = con.execute(
             f"SELECT count(*) FROM emails e LEFT JOIN email_categories c ON c.email_id = e.id WHERE e.mbox_source LIKE 'MailBoxData/%' AND ({todo_sql})",
             todo_args,
@@ -362,12 +455,18 @@ def categorize(
         counts = {c: 0 for c in CATEGORIES}
         done = failed = by_rule = 0
         pending: List[Dict[str, Any]] = []
+        labels: List[Dict[str, Any]] = []
         last_id, began = "", time.monotonic()
 
         def flush():
             if pending and not dry_run:
                 upsert(con, "email_categories", pending)
+                update_rows(con, "emails", labels)
+                update_rows(con, "emails", [
+                    {"id": r["id"], "is_suspicious": True, "scam_type": "scam", "scam_analysis": "The AI sorted this email as a scam."}
+                    for r in labels if r["category"] == "scam_fraud"])
             pending.clear()
+            labels.clear()
 
         while done + failed < total:
             page = con.execute(
@@ -379,27 +478,23 @@ def categorize(
             ).fetchall()
             if not page:
                 break
-            ids = [r[0] for r in page]
-            marks = ",".join("?" * len(ids))
-            files: Dict[str, List[str]] = {}
-            for email_id, name in con.execute(f"SELECT email_id, name FROM email_attachments WHERE email_id IN ({marks})", ids).fetchall():
-                files.setdefault(email_id, []).append(name)
-            states = {r[0]: (r[1], r[2]) for r in con.execute(
-                f"SELECT email_id, folders, flags FROM email_server_state WHERE email_id IN ({marks})", ids).fetchall()}
+            page_ids = [r[0] for r in page]
+            files = attachment_text(con, page_ids)
+            states = _states(con, page_ids)
 
-            last_id = ids[-1]
+            last_id = page_ids[-1]
             matched = {r[0]: rule_categories(rules, r[1], r[2], own) for r in page}
 
             def ask(r):
                 answer = read_answer(classifier.ask(build_prompt(
-                    r[1], r[2], r[3], r[4], files.get(r[0], []), _hints(r[5], states.get(r[0])))))
+                    r[1], r[2], r[3], join_text(r[4], files.get(r[0], ""), BODY_CHARS), attachment_names(files.get(r[0], "")), hints=_hints(r[5], states.get(r[0])))))
                 for c in STRICT:
                     if answer and answer[c] and not {c, f"not_{c}"}.intersection(matched[r[0]]):
                         answer[c] = confirm(classifier, c, *r[1:5]) is not False
                 return answer
 
             # Only the AI is asked in parallel. The answers come back in order, and one thread uses the database
-            for (email_id, *_), answer in zip(page, pool.map(ask, page)):
+            for (email_id, *_, label), answer in zip(page, pool.map(ask, page)):
                 from_rules = matched[email_id]
                 state = states.get(email_id)
                 if answer is None:
@@ -414,6 +509,8 @@ def categorize(
                     counts[c] += bool(row[c])
                 by_rule += bool(from_rules)
                 pending.append(row)
+                if label in (None, "", "unclassified"):
+                    labels.append({"id": email_id, "category": old_label([c for c in CATEGORIES if row[c]])})
                 done += 1
                 if len(pending) >= WRITE_EVERY:
                     flush()

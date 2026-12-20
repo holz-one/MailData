@@ -24,6 +24,8 @@ atexit.register(_suppress_nanobind_shutdown_noise)
 
 
 # Every table and column, as {table: {column: (type, default)}}. The first column is the key.
+# The local DuckDB file and DuckLake (so its Parquet files) have the same columns, in this order and of these types.
+# A new column goes at the end of its table: that is where existing databases get it.
 TABLES = {
     "emails": {
         "id": ("VARCHAR", None),
@@ -46,6 +48,7 @@ TABLES = {
         "thread_id": ("VARCHAR", None),
         "clean_body": ("VARCHAR", None),
         "thread_depth": ("INTEGER", "0"),
+        "reference_ids": ("VARCHAR[]", None),  # the Message-IDs in the References header, oldest first
     },
     "accounts": {
         "id": ("VARCHAR", None),
@@ -62,7 +65,7 @@ TABLES = {
     },
     "email_embeddings": {
         "email_id": ("VARCHAR", None),
-        "embedding": ("FLOAT[768]", None),
+        "embedding": ("FLOAT[]", None),
         "model": ("VARCHAR", None),
         "created_at": ("TIMESTAMP", "CURRENT_TIMESTAMP"),
     },
@@ -196,13 +199,22 @@ def get_db(read_only: bool = False):
 
 
 def create_table_sql(table: str, lake: bool = False) -> str:
-    """DuckLake has no primary keys or fixed-size arrays. upsert() keeps keys unique there."""
+    """The only difference: DuckLake has no primary keys. upsert() keeps keys unique there."""
     columns = []
     for i, (name, (kind, default)) in enumerate(TABLES[table].items()):
-        kind = "FLOAT[]" if lake and kind.startswith("FLOAT[") else kind
         key = " PRIMARY KEY" if i == 0 and not lake else ""
         columns.append(f"{name} {kind}{f' DEFAULT {default}' if default else ''}{key}")
     return f"CREATE TABLE IF NOT EXISTS {table} ({', '.join(columns)})"
+
+
+def update_table(con, table: str) -> None:
+    """Brings a table made by an older version up to date: adds columns it lacks and corrects their types."""
+    have = {r[0]: r[1] for r in con.execute(f"DESCRIBE {table}").fetchall()}
+    for name, (kind, default) in TABLES[table].items():
+        if name not in have:
+            con.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}{f' DEFAULT {default}' if default else ''}")
+        elif kind == "FLOAT[]" and have[name] != kind:  # FLOAT[768] before
+            con.execute(f"ALTER TABLE {table} ALTER COLUMN {name} TYPE {kind}")
 
 
 def _batches(rows: list[dict], max_rows: int = 2000, max_bytes: int = 8_000_000):
@@ -225,7 +237,7 @@ def _batches(rows: list[dict], max_rows: int = 2000, max_bytes: int = 8_000_000)
 
 def _rows_source(table: str, columns: list[str]) -> str:
     """SQL that turns one JSON parameter into typed rows."""
-    types = json.dumps([{c: TABLES[table][c][0].replace("FLOAT[768]", "FLOAT[]") for c in columns}])
+    types = json.dumps([{c: TABLES[table][c][0] for c in columns}])
     return f"(SELECT unnest(from_json(?, '{types}'), max_depth := 2))"
 
 
@@ -293,6 +305,7 @@ def init_db(con: duckdb.DuckDBPyConnection | None = None) -> None:
 
     for table in TABLES:
         con.execute(create_table_sql(table))
+        update_table(con, table)
     _seed_whitelist(con)
 
     # Optional VSS index if extension is available
@@ -389,8 +402,16 @@ def get_emails(
     year: str | None = None,
     month: str | None = None,
     day: str | None = None,
+    thread: str | None = None,
+    conversations: bool = False,
 ) -> tuple[list[dict], int]:
-    """Retrieves paginated emails with optional filtering."""
+    """
+    Retrieves paginated emails with optional filtering. thread: only this conversation. conversations: one row for
+    each conversation with a matching email, the newest of those, and the total counts conversations.
+    Each row has its categories, and thread_count, the number of emails in its conversation.
+    """
+    from maildata import categories
+
     con = get_db(read_only=True)
     try:
         conditions = []
@@ -407,8 +428,12 @@ def get_emails(
             conditions.append("mbox_source LIKE ?")
             params.append(f"%{source}%")
         if category:
-            conditions.append("category = ?")
-            params.append(category)
+            sql, values = categories.condition(category)
+            conditions.append(sql)
+            params.extend(values)
+        if thread:
+            conditions.append("thread_id = ?")
+            params.append(thread)
         if has_wallets:
             conditions.append("len(btc_wallets) > 0")
         if search:
@@ -440,10 +465,11 @@ def get_emails(
                    is_archived, is_suspicious, scam_type, scam_confidence, scam_analysis,
                    thread_id, thread_depth, message_id, in_reply_to"""
         count_query = f"SELECT COUNT(*) FROM emails {where_clause}"
-        if search:
+        if search or conversations:
             # A text search reads every body, so the matches are found once, for both the total and the page
+            newest = "QUALIFY row_number() OVER (PARTITION BY coalesce(nullif(thread_id, ''), id) ORDER BY date DESC, id DESC) = 1"
             records = con.execute(f"""
-                WITH matches AS MATERIALIZED (SELECT id, date FROM emails {where_clause}),
+                WITH matches AS MATERIALIZED (SELECT id, date FROM emails {where_clause} {newest if conversations else ''}),
                      page AS MATERIALIZED (SELECT id FROM matches ORDER BY date DESC LIMIT ? OFFSET ?)
                 SELECT {columns}, (SELECT COUNT(*) FROM matches) as total
                 FROM emails
@@ -454,6 +480,8 @@ def get_emails(
                 total = records[0][-1]
             else:
                 # A page past the last one has no row to carry the total
+                if conversations:
+                    count_query = f"SELECT COUNT(DISTINCT coalesce(nullif(thread_id, ''), id)) FROM emails {where_clause}"
                 total = con.execute(count_query, params).fetchone()[0] if offset or not limit else 0
         else:
             total = con.execute(count_query, params).fetchone()[0]
@@ -469,11 +497,49 @@ def get_emails(
             "thread_id", "thread_depth", "message_id", "in_reply_to"
         ]
         email_list = [dict(zip(cols, row)) for row in records]
+        _add_categories_and_counts(con, email_list)
         return email_list, total
     finally:
         con.close()
         del con
         gc.collect()
+
+
+def _add_categories_and_counts(con, emails: list[dict]) -> None:
+    """Sets categories and thread_count, with one question for the whole page."""
+    from maildata.categories import CATEGORIES
+
+    if not emails:
+        return
+    ids, threads = [e["id"] for e in emails], list({e["thread_id"] for e in emails if e["thread_id"]}) or [""]
+    found = con.execute(f"""
+        SELECT email_id, [{', '.join(f"CASE WHEN {c} THEN '{c}' END" for c in CATEGORIES)}], 0
+        FROM email_categories WHERE email_id IN ({','.join('?' * len(ids))})
+        UNION ALL
+        SELECT thread_id, NULL, count(*) FROM emails WHERE thread_id IN ({','.join('?' * len(threads))}) GROUP BY thread_id
+    """, ids + threads).fetchall()
+    groups = {i: [c for c in on if c] for i, on, _ in found if on is not None}
+    counts = {i: n for i, on, n in found if on is None}
+    for e in emails:
+        e["categories"] = groups.get(e["id"], [])
+        e["thread_count"] = counts.get(e["thread_id"], 1)
+
+
+def _add_group_categories(con, items: list[dict], key: str, expression: str) -> None:
+    """Sets categories to those that at least half of the emails of each sender or domain are in, the most common first."""
+    from maildata.categories import CATEGORIES
+
+    if not items:
+        return
+    for name, total, *counts in con.execute(f"""
+            SELECT {expression}, count(*), {', '.join(f'count(*) FILTER (c.{c})' for c in CATEGORIES)}
+            FROM emails e JOIN email_categories c ON c.email_id = e.id
+            WHERE {expression} IN ({','.join('?' * len(items))}) GROUP BY 1
+            """, [i[key] for i in items]).fetchall():
+        item = next(i for i in items if i[key] == name)
+        item["categories"] = [c for n, c in sorted(zip(counts, CATEGORIES), key=lambda x: -x[0]) if n * 2 >= total]
+    for item in items:
+        item.setdefault("categories", [])
 
 
 def get_timeline_years() -> list[dict]:
@@ -549,81 +615,35 @@ def get_timeline_days(year: str, month: str) -> list[dict]:
 
 
 def get_category_groups() -> list[dict]:
-    """Returns detailed statistics for each email category."""
+    """Statistics for each category, and for mail that is in none. An email can be in several, so they add up to more than all mail."""
+    from maildata.categories import CATEGORIES, LOOKS, UNSORTED
+
+    names = ", ".join(f"CASE WHEN c.{c} THEN '{c}' END" for c in CATEGORIES)
+    none = " OR ".join(f"coalesce(c.{c}, FALSE)" for c in CATEGORIES)
+    sorted_mail = f"""
+        WITH sorted_mail AS MATERIALIZED (
+            SELECT unnest(list_filter([{names}, CASE WHEN NOT ({none}) THEN '{UNSORTED}' END], lambda x: x IS NOT NULL)) AS cat,
+                   e.sender, e.is_suspicious, e.is_archived, e.date
+            FROM emails e LEFT JOIN email_categories c ON c.email_id = e.id)"""
     con = get_db(read_only=True)
     try:
         total = con.execute("SELECT COUNT(*) FROM emails;").fetchone()[0] or 1
-        rows = con.execute("""
-            SELECT 
-                COALESCE(category, 'unclassified') as cat,
-                COUNT(*) as count,
-                COUNT(CASE WHEN is_suspicious = TRUE THEN 1 END) as suspicious_count,
-                COUNT(CASE WHEN is_archived = TRUE THEN 1 END) as archived_count,
-                MAX(date) as latest_date
-            FROM emails
-            GROUP BY cat
-            ORDER BY count DESC;
-        """).fetchall()
-
-        CATEGORY_METADATA = {
-            "work": {"label": "Work & Legal", "icon": "fa-briefcase", "color": "emerald"},
-            "personal": {"label": "Personal & Family", "icon": "fa-user-group", "color": "sky"},
-            "receipts": {"label": "Receipts & Purchases", "icon": "fa-receipt", "color": "green"},
-            "tech_receipts": {"label": "Tech Receipts", "icon": "fa-microchip", "color": "teal"},
-            "bank": {"label": "Banking & Accounts", "icon": "fa-building-columns", "color": "blue"},
-            "finance": {"label": "Financial Services", "icon": "fa-coins", "color": "cyan"},
-            "job-alerts": {"label": "Job Alerts & Recruitment", "icon": "fa-user-tie", "color": "indigo"},
-            "marketing_sales": {"label": "Marketing & Promotions", "icon": "fa-bullhorn", "color": "purple"},
-            "newsletters": {"label": "Newsletters & Updates", "icon": "fa-newspaper", "color": "violet"},
-            "subscriptions": {"label": "Subscriptions & Bills", "icon": "fa-arrows-rotate", "color": "pink"},
-            "development": {"label": "Developer & Git Alerts", "icon": "fa-code", "color": "amber"},
-            "political": {"label": "Advocacy & Political", "icon": "fa-landmark", "color": "orange"},
-            "socialmedia": {"label": "Social Networks", "icon": "fa-share-nodes", "color": "rose"},
-            "education": {"label": "Education & Libraries", "icon": "fa-graduation-cap", "color": "lime"},
-            "scam_fraud": {"label": "Scam & Threat Flags", "icon": "fa-shield-triangle-exclamation", "color": "red"},
-            "junk": {"label": "Junk / Bulk", "icon": "fa-dumpster", "color": "stone"},
-            "security": {"label": "Security Alerts", "icon": "fa-lock", "color": "red"},
-            "unclassified": {"label": "Unclassified (Awaiting AI)", "icon": "fa-circle-question", "color": "slate"},
-        }
-
+        rows = con.execute(f"""{sorted_mail}
+            SELECT cat, count(*), count(*) FILTER (is_suspicious), count(*) FILTER (is_archived), max(date)
+            FROM sorted_mail GROUP BY cat ORDER BY (cat = '{UNSORTED}'), count(*) DESC, cat""").fetchall()
         top_senders: dict[str, list[dict]] = {}
-        for cat, sender, scnt in con.execute("""
-            SELECT COALESCE(category, 'unclassified') as cat, sender, COUNT(*) as scnt
-            FROM emails
-            GROUP BY cat, sender
-            QUALIFY ROW_NUMBER() OVER (PARTITION BY cat ORDER BY scnt DESC, sender) <= 3
-            ORDER BY cat, scnt DESC, sender;
-        """).fetchall():
-            if sender:
-                top_senders.setdefault(cat, []).append({"sender": sender, "count": scnt})
-
-        result = []
-        for cat, cnt, susp, arch, latest in rows:
-            meta = CATEGORY_METADATA.get(cat, {
-                "label": cat.replace("_", " ").title(),
-                "icon": "fa-folder",
-                "color": "indigo"
-            })
-            result.append({
-                "category": cat,
-                "label": meta["label"],
-                "icon": meta["icon"],
-                "color": meta["color"],
-                "count": cnt,
-                "percentage": round((cnt / total) * 100, 1),
-                "suspicious_count": susp,
-                "archived_count": arch,
-                "latest_date": latest,
-                "top_senders": top_senders.get(cat, [])
-            })
-        return result
+        for cat, sender, count in con.execute(f"""{sorted_mail}
+                SELECT cat, sender, count(*) AS n FROM sorted_mail WHERE sender <> '' GROUP BY cat, sender
+                QUALIFY row_number() OVER (PARTITION BY cat ORDER BY n DESC, sender) <= 3 ORDER BY cat, n DESC, sender""").fetchall():
+            top_senders.setdefault(cat, []).append({"sender": sender, "count": count})
+        return [{
+            "category": cat, "label": LOOKS[cat][0], "icon": LOOKS[cat][1], "color": LOOKS[cat][2],
+            "count": count, "percentage": round(count / total * 100, 1),
+            "suspicious_count": suspicious, "archived_count": archived, "latest_date": latest,
+            "top_senders": top_senders.get(cat, []),
+        } for cat, count, suspicious, archived, latest in rows]
     finally:
         con.close()
-        del con
-        gc.collect()
-
-
-
 
 
 def get_email_by_id(email_id: str) -> dict | None:
@@ -646,14 +666,11 @@ def get_email_by_id(email_id: str) -> dict | None:
             "is_archived", "is_suspicious", "scam_type", "scam_confidence", "scam_analysis",
             "message_id", "in_reply_to", "thread_id", "clean_body", "thread_depth"
         ]
-        return dict(zip(cols, row))
+        email = dict(zip(cols, row))
+        _add_categories_and_counts(con, [email])
+        return email
     finally:
         con.close()
-        del con
-        gc.collect()
-
-
-
 
 
 def get_crypto_intelligence() -> list[dict]:
@@ -1018,6 +1035,8 @@ def get_senders_summary(
     hide_archived: bool = False
 ) -> tuple[list[dict], int]:
     """Returns senders grouped with total emails, dominant category, and counts."""
+    from maildata import categories
+
     con = get_db(read_only=True)
     try:
         conditions = ["sender IS NOT NULL", "sender != ''"]
@@ -1028,8 +1047,9 @@ def get_senders_summary(
             conditions.append("sender ILIKE ?")
             params.append(f"%{search}%")
         if category:
-            conditions.append("category = ?")
-            params.append(category)
+            sql, values = categories.condition(category)
+            conditions.append(sql)
+            params.extend(values)
 
         where_clause = f"WHERE {' AND '.join(conditions)}"
 
@@ -1051,7 +1071,9 @@ def get_senders_summary(
         """
         rows = con.execute(query, params + [limit, offset]).fetchall()
         cols = ["sender", "total_emails", "latest_date", "dominant_category", "sample_subject"]
-        return [dict(zip(cols, r)) for r in rows], total_senders
+        items = [dict(zip(cols, r)) for r in rows]
+        _add_group_categories(con, items, "sender", "e.sender")
+        return items, total_senders
     finally:
         con.close()
         del con
@@ -1069,6 +1091,8 @@ def get_domains_summary(
     hide_archived: bool = False
 ) -> tuple[list[dict], int]:
     """Returns email domains grouped with total email count and unique senders count."""
+    from maildata import categories
+
     con = get_db(read_only=True)
     try:
         conditions = ["sender IS NOT NULL", "sender != ''", "sender LIKE '%@%'"]
@@ -1079,8 +1103,9 @@ def get_domains_summary(
             conditions.append("LOWER(SPLIT_PART(sender, '@', 2)) ILIKE ?")
             params.append(f"%{search}%")
         if category:
-            conditions.append("category = ?")
-            params.append(category)
+            sql, values = categories.condition(category)
+            conditions.append(sql)
+            params.extend(values)
 
         where_clause = f"WHERE {' AND '.join(conditions)}"
 
@@ -1103,7 +1128,9 @@ def get_domains_summary(
         """
         rows = con.execute(query, params + [limit, offset]).fetchall()
         cols = ["domain", "total_emails", "senders_count", "latest_date", "dominant_category", "sample_subject"]
-        return [dict(zip(cols, r)) for r in rows], total_domains
+        items = [dict(zip(cols, r)) for r in rows]
+        _add_group_categories(con, items, "domain", "lower(split_part(e.sender, '@', 2))")
+        return items, total_domains
     finally:
         con.close()
         del con
@@ -1114,31 +1141,35 @@ def get_domains_summary(
 
 
 def tag_emails(target_type: str, target: str, category: str) -> int:
-    """Updates the category tag for all emails matching a sender, domain, or id."""
-    clean_cat = category.strip().lower().replace(" ", "_")
+    """
+    Puts all emails of a sender or domain, or one email by its id, in a category. Another word than one
+    of the categories is kept as a tag, in the older single category column.
+    """
+    from maildata.categories import AI_CATEGORIES, old_label, turn_on
+
+    name = category.strip().lower().replace(" ", "_")
+    where = {"sender": "sender = ?", "domain": "lower(split_part(sender, '@', 2)) = lower(?)", "email_id": "id = ?"}.get(target_type)
+    if not where or not name:
+        return 0
     con = get_db(read_only=False)
     try:
-        if target_type == "sender":
-            cnt = con.execute("SELECT COUNT(*) FROM emails WHERE sender = ?;", [target]).fetchone()[0]
-            con.execute("UPDATE emails SET category = ?, ai_processed = TRUE WHERE sender = ?;", [clean_cat, target])
-            return cnt
-        elif target_type == "domain":
-            cnt = con.execute("SELECT COUNT(*) FROM emails WHERE LOWER(SPLIT_PART(sender, '@', 2)) = ?;", [target.lower()]).fetchone()[0]
-            con.execute("UPDATE emails SET category = ?, ai_processed = TRUE WHERE LOWER(SPLIT_PART(sender, '@', 2)) = ?;", [clean_cat, target.lower()])
-            return cnt
-        elif target_type == "email_id":
-            cnt = con.execute("SELECT COUNT(*) FROM emails WHERE id = ?;", [target]).fetchone()[0]
-            con.execute("UPDATE emails SET category = ?, ai_processed = TRUE WHERE id = ?;", [clean_cat, target])
-            return cnt
-        else:
-            return 0
+        ids = [r[0] for r in con.execute(f"SELECT id FROM emails WHERE {where}", [target]).fetchall()]
+        if name in AI_CATEGORIES:
+            turn_on(con, ids, name)
+        con.execute(f"UPDATE emails SET category = ? WHERE {where}", [old_label([name]) if name in AI_CATEGORIES else name, target])
+        return len(ids)
     finally:
         con.close()
-        del con
-        gc.collect()
 
 
-
+def get_attachment_texts(email_id: str) -> list[dict]:
+    """The attachments of an email, with their text as Markdown, or a note saying why there is none."""
+    con = get_db(read_only=True)
+    try:
+        return [dict(zip(("name", "markdown", "note"), r)) for r in con.execute(
+            "SELECT name, markdown, note FROM email_attachments WHERE email_id = ? ORDER BY name", [email_id]).fetchall()]
+    finally:
+        con.close()
 
 
 def get_all_distinct_categories() -> list[str]:
@@ -1399,6 +1430,7 @@ def get_recent_thread_summaries(limit: int = 50) -> list[dict]:
             SELECT thread_id, subject, email_count, first_date, last_date,
                    participants, summary, key_insights, action_items, sentiment, updated_at
             FROM thread_summaries
+            WHERE thread_id IN (SELECT thread_id FROM emails)
             ORDER BY updated_at DESC
             LIMIT ?;
         """, [limit]).fetchall()

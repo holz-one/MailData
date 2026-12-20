@@ -2,7 +2,7 @@
 
 import pytest
 
-from maildata import archiver, config, db, imap_client, warehouse_import
+from maildata import archiver, config, db, imap_client, mail_store, migrator, warehouse_import
 from test_archival_agent import FakeMailbox
 
 SENDERS = {
@@ -13,21 +13,23 @@ SENDERS = {
 
 class Server(FakeMailbox):
     def __init__(self):
-        super().__init__(("UIDPLUS",))
+        super().__init__(("UIDPLUS", "MOVE"))
         self.mail = dict(SENDERS)
         self.unreadable = set()
 
     def _answer(self, command, keys, args):
-        if command == "SEARCH":
-            assert args[-1].startswith('FROM "')
+        if command == "SEARCH" and args[-1].startswith("FROM"):
             text = args[-1][6:-1].lower()
             return "OK", [b" ".join(b"%d" % k for k in sorted(keys) if text in self.mail[k].lower())]
-        if command == "FETCH":
+        if command == "FETCH" and "HEADER" not in args[1]:
             uid = int(args[0])
             if uid in self.unreadable:
                 return "NO", [None]
             return "OK", [(b"1 (UID %d BODY[]", self.raw(uid)), b")"]
         return super()._answer(command, keys, args)
+
+    def headers(self, uid):
+        return b"Message-ID: <%d@x>\r\n\r\n" % uid
 
     def raw(self, uid):
         return (f"From: {self.mail[uid]}\r\nTo: me@example.org\r\nDate: Tue, 05 Mar 2024 12:00:00 +0000\r\n"
@@ -42,8 +44,7 @@ def server(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "get_configured_accounts", lambda: [account])
     monkeypatch.setattr(config, "DATABASE", "duckdb")
     monkeypatch.setattr(warehouse_import, "DATABASE", "duckdb")
-    monkeypatch.setattr(archiver, "BASE_DIR", tmp_path)
-    monkeypatch.setattr(archiver, "MAILBOX_DATA_DIR", tmp_path / "MailBoxData")
+    monkeypatch.setattr(warehouse_import, "BASE_DIR", tmp_path)
     db.init_db()
     db.get_db().execute("DELETE FROM emails")
     server.home = tmp_path
@@ -53,7 +54,7 @@ def server(tmp_path, monkeypatch):
 def saved(server):
     """Message numbers in the database whose complete original is on disk."""
     rows = db.get_db().execute("SELECT subject, mbox_source FROM emails").fetchall()
-    return sorted(int(s.split()[1]) for s, path in rows if f"Hello {s.split()[1]}".encode() in (server.home / path).read_bytes())
+    return sorted(int(s.split()[1]) for s, path in rows if f"Hello {s.split()[1]}".encode() in warehouse_import.local_file(path).read_bytes())
 
 
 @pytest.mark.parametrize("kind, target, expected", [
@@ -77,6 +78,14 @@ def test_without_removal_it_saves_and_does_not_save_twice(server):
     assert len(server.mail) == 7 and saved(server) == [1, 4, 6] and not server.writable
 
 
+def test_stored_mail_is_moved_to_trash_later(server):
+    archiver.archive_by_target("domain", "shop.com", delete_from_server=False)
+    server.flagged = {4}
+    result = archiver.purge_archived_from_server()
+    assert sorted(server.mail) == [2, 3, 4, 5, 7] and len(server.trash) == 2
+    assert (result["server_deleted"], result["total_archived"]) == (2, 0)
+
+
 def test_a_database_row_without_its_file_is_not_a_copy(server):
     archiver.archive_by_target("domain", "shop.com", delete_from_server=False)
     for file in server.home.rglob("*.mbox"):
@@ -93,12 +102,12 @@ def test_what_could_not_be_saved_stays_on_the_server(server, monkeypatch, broken
     if broken == "read":
         server.unreadable = {1, 4, 6}
     elif broken == "file":
-        monkeypatch.setattr(archiver, "write_single_email_mbox", fail)
+        monkeypatch.setattr(migrator, "write_single_email_mbox", fail)
     elif broken == "database":
-        monkeypatch.setattr(archiver, "upsert", fail)
+        monkeypatch.setattr(mail_store, "upsert", fail)
     else:
-        real = archiver.write_single_email_mbox
-        monkeypatch.setattr(archiver, "write_single_email_mbox", lambda path, raw, *a: real(path, raw[:40], *a))
+        real = migrator.write_single_email_mbox
+        monkeypatch.setattr(migrator, "write_single_email_mbox", lambda path, raw, *a: real(path, raw[:40], *a))
     result = archiver.archive_by_target("domain", "shop.com")
     assert len(server.mail) == 7 and not server.deleted
     assert (result["failed"], result["server_deleted"]) == (3, 0) and "left on the server" in result["message"]
