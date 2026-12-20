@@ -1,26 +1,18 @@
 import email
-import email.utils
-from email.header import decode_header
-import hashlib
-import imaplib
-import json
-import os
 import re
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from datetime import datetime, timedelta
+from email.header import decode_header
+
 from flask import Blueprint, render_template, request, jsonify, abort
 
-from maildata.config import BASE_DIR, get_configured_accounts
-from maildata.db import get_db, update_server_message_count, upsert
-from maildata.warehouse_import import share_new_mail
+from maildata import mail_store
+from maildata.config import get_configured_accounts
+from maildata.db import get_db, update_server_message_count
 from maildata.imap_client import IMAPSyncClient
-from maildata.migrator import resolve_account_folder, resolve_date_path, write_single_email_mbox
-from maildata.parser import clean_body_from_message, decode_mime_header, parse_date_iso
-from maildata.threading_engine import clean_email_body
+from maildata.parser import parse_date_iso
 from maildata.job_queue import job_queue
 
 server_browser_bp = Blueprint("server_browser", __name__)
-MAILBOX_DATA_DIR = BASE_DIR / "MailBoxData"
 
 
 def _decode_header_str(val: str | None) -> str:
@@ -196,7 +188,7 @@ def browser_page():
                                 date_iso = parse_date_iso(raw_date) or raw_date
                                 sender = _decode_header_str(msg.get("From", "Unknown"))
                                 subject = _decode_header_str(msg.get("Subject", "(No Subject)"))
-                                message_id = msg.get("Message-ID", "").strip("<>").strip()
+                                message_id = mail_store.clean_id(msg.get("Message-ID"))
 
                                 parsed_items[mid_num] = {
                                     "mid": mid_num.decode() if mid_num else "",
@@ -277,171 +269,48 @@ def execute_server_archive(
     folder: str,
     uids: list,
     delete_from_server: bool = True,
+    categories: list | None = None,
     progress_callback=None,
 ) -> dict:
-    """
-    Executes archival and purging of selected messages by UID from the mail server.
-    Emits real-time progress callbacks for the JobQueue progress bar.
-    """
-    accounts = get_configured_accounts()
-    acc = next((a for a in accounts if a.get("id") == account_id), None)
+    """Saves the selected messages. With delete_from_server they are then moved to the server's Trash (see mail_store)."""
+    acc = next((a for a in get_configured_accounts() if a.get("id") == account_id), None)
     if not acc:
         raise ValueError(f"Account '{account_id}' not found.")
-
-    total = len(uids)
     if progress_callback:
-        progress_callback(0, total, f"Connecting to {acc.get('name', 'mail server')}...")
+        progress_callback(0, len(uids), f"Connecting to {acc.get('name', 'mail server')}...")
 
     client = IMAPSyncClient(acc)
     ok, msg = client.connect()
     if not ok:
         raise RuntimeError(f"Connection failed: {msg}")
-
-    archived_count = 0
-    deleted_count = 0
-    archived_uids = []
-    con = get_db(read_only=False)
-    stored_files = []
-
+    totals = mail_store.new_totals()
     try:
-        # Select folder in readwrite mode so messages can be expunged immediately
-        sel_stat, _ = client.client.select(f'"{folder}"', readonly=not delete_from_server)
-        if sel_stat != "OK":
-            client.client.select(folder, readonly=not delete_from_server)
-
-        if progress_callback:
-            progress_callback(0, total, f"Opened folder '{folder}'. Starting archival...")
-
-        for idx, uid_str in enumerate(uids, 1):
-            try:
-                # Fetch full RFC822 message
-                status, fetch_res = client.client.uid("fetch", uid_str, "(RFC822)")
-                if status != "OK" or not fetch_res:
-                    continue
-
-                raw_bytes = None
-                for part in fetch_res:
-                    if isinstance(part, tuple) and len(part) == 2:
-                        raw_bytes = part[1]
-                        break
-
-                if not raw_bytes:
-                    continue
-
-                msg_obj = email.message_from_bytes(raw_bytes)
-                sender = _decode_header_str(msg_obj.get("From", "Unknown"))
-                recipient = _decode_header_str(msg_obj.get("To", acc.get("username", "")))
-                raw_date = msg_obj.get("Date", "")
-                date_iso = parse_date_iso(raw_date) or raw_date
-                subject = _decode_header_str(msg_obj.get("Subject", "(No Subject)"))
-                message_id = msg_obj.get("Message-ID", "").strip("<>").strip()
-                in_reply_to = msg_obj.get("In-Reply-To", "").strip("<>").strip()
-
-                body_text = clean_body_from_message(msg_obj)
-                cleaned_body_res = clean_email_body(body_text)
-                cleaned_body = cleaned_body_res[0] if isinstance(cleaned_body_res, tuple) else (cleaned_body_res or "")
-
-                # 1. Organize into single-mbox tree: MailBoxData/[account]/YYYY/MM/DD/
-                acc_folder = resolve_account_folder(recipient, sender, acc.get("username", ""), msg_obj)
-                year, month, day, time_str = resolve_date_path(date_iso)
-                day_dir = MAILBOX_DATA_DIR / acc_folder / year / month / day
-                day_dir.mkdir(parents=True, exist_ok=True)
-
-                msg_hash = hashlib.sha256(raw_bytes).hexdigest()[:12]
-                clean_time = re.sub(r"[^0-9]", "", time_str)[:6] or "000000"
-                dest_path = day_dir / f"msg_{clean_time}_{msg_hash}.mbox"
-
-                write_single_email_mbox(dest_path, raw_bytes, sender, raw_date)
-                mbox_source_rel = str(dest_path.relative_to(BASE_DIR))
-
-                # 2. Upsert into DuckDB
-                email_id = f"imap_{uid_str}_{msg_hash}"
-                thread_id = hashlib.sha256((message_id or email_id).encode()).hexdigest()[:16]
-
-                upsert(con, "emails", [{
-                    "id": email_id,
-                    "mbox_source": mbox_source_rel,
-                    "date": date_iso,
-                    "sender": sender,
-                    "recipient": recipient,
-                    "subject": subject,
-                    "body": body_text[:10000],
-                    "btc_wallets": [],
-                    "category": "work",
-                    "ai_processed": False,
-                    "is_suspicious": False,
-                    "scam_type": None,
-                    "scam_confidence": 0.0,
-                    "scam_analysis": None,
-                    "is_archived": True,
-                    "message_id": message_id,
-                    "in_reply_to": in_reply_to,
-                    "thread_id": thread_id,
-                    "clean_body": cleaned_body[:10000],
-                    "thread_depth": 0,
-                }])
-                stored_files.append(mbox_source_rel)
-
-                archived_count += 1
-                archived_uids.append(uid_str)
-
-                # 3. Purge from server right away after successful archive
-                if delete_from_server:
-                    client.client.uid("store", uid_str, "+FLAGS", "(\\Deleted)")
-                    try:
-                        client.client.uid("expunge", uid_str)
-                    except Exception:
-                        client.client.expunge()
-                    deleted_count += 1
-
-                if progress_callback:
-                    subj_preview = (subject[:32] + "...") if len(subject) > 32 else subject
-                    step_msg = f"Archived {idx}/{total}: {subj_preview}"
-                    if delete_from_server:
-                        step_msg += " (purged from server)"
-                    progress_callback(idx, total, step_msg)
-
-            except Exception as single_err:
-                print(f"Error archiving UID {uid_str}: {single_err}")
-
-        # Final expunge to guarantee commit
-        if delete_from_server and deleted_count > 0:
-            try:
-                client.client.expunge()
-            except Exception:
-                pass
-
-        # Update server counts
+        mail_store.archive_uids(client, acc, folder, uids, delete_from_server, categories, progress=progress_callback, totals=totals)
         try:
-            folders = client.get_folder_stats()
-            tot = sum(f.get("messages", 0) for f in folders)
-            update_server_message_count(account_id, tot)
+            update_server_message_count(account_id, sum(f.get("messages", 0) for f in client.get_folder_stats()))
         except Exception:
             pass
-
     finally:
-        con.close()
         client.disconnect()
-        shared = share_new_mail(stored_files)
+        shared = mail_store.finish(totals)
 
-    summary_msg = f"Successfully archived {archived_count} email(s) into single-mbox store" + (
-        f" and purged {deleted_count} from mail server." if delete_from_server else "."
-    ) + shared
+    message = mail_store.summary_text(totals, delete_from_server) + shared
     if progress_callback:
-        progress_callback(total, total, summary_msg)
-
+        progress_callback(len(uids), len(uids), message)
     return {
         "success": True,
-        "archived_count": archived_count,
-        "deleted_count": deleted_count,
-        "archived_uids": archived_uids,
-        "message": summary_msg,
+        "archived_count": totals["saved"],
+        "already_stored": totals["already_stored"],
+        "deleted_count": totals["moved_to_trash"],
+        "starred_left": totals["starred_left"],
+        "failed": totals["failed"],
+        "message": message,
     }
 
 
 @server_browser_bp.route("/api/server/archive", methods=["POST"])
 def archive_server_messages():
-    """Enqueues a background job to archive and purge selected messages by UID from the server into single-mbox and DuckDB."""
+    """Enqueues a background job that saves the selected messages, and moves them to the server's Trash if asked."""
     data = request.get_json(force=True) or {}
     account_id = data.get("account_id")
     folder = data.get("folder", "INBOX")
@@ -457,7 +326,11 @@ def archive_server_messages():
         return jsonify({"success": False, "message": "Account not found"}), 404
 
     total_uids = len(uids)
-    action_label = "Archive & Purge" if delete_from_server else "Archive"
+    try:
+        categories = mail_store.clean_categories(data.get("categories"))
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    action_label = "Save & Move to Trash" if delete_from_server else "Save"
     job_name = f"{action_label}: {total_uids} email{'s' if total_uids != 1 else ''} from {folder}"
 
     def run_task(progress_callback=None):
@@ -466,6 +339,7 @@ def archive_server_messages():
             folder=folder,
             uids=uids,
             delete_from_server=delete_from_server,
+            categories=categories,
             progress_callback=progress_callback,
         )
 
@@ -495,6 +369,10 @@ def trigger_agent_archival():
     domains = data.get("domains")
     delete_from_server = bool(data.get("delete_from_server", True))
     dry_run = bool(data.get("dry_run", False))
+    try:
+        categories = mail_store.clean_categories(data.get("categories"))
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
 
     agent = ArchivalAgent()
 
@@ -505,6 +383,7 @@ def trigger_agent_archival():
             domains=domains,
             delete_from_server=delete_from_server,
             dry_run=dry_run,
+            categories=categories,
             progress_callback=progress_callback,
         )
 

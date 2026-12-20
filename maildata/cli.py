@@ -137,12 +137,15 @@ def main():
     pg_parser.add_argument("--url", help="PostgreSQL connection string")
 
     # 5. Archive subcommand
-    arch_parser = subparsers.add_parser("archive", help="Smart archival: priority Spam -> Sent -> Oldest Inbox to single-mbox with AI scan & server purge")
+    arch_parser = subparsers.add_parser("archive", help="Save mail from the mail servers, then move it to their Trash",
+        description="Saves the oldest mail of each folder (Junk, Deleted, Archive, Inbox, Sent) that is not stored yet, and sorts it into "
+                    "categories. Saved mail is then moved to the server's Trash once its copy is checked. Starred mail stays.")
     arch_parser.add_argument("--account", help="Account ID to archive (default: all configured)")
     arch_parser.add_argument("--limit", type=int, default=50, help="Max emails to archive per folder")
-    arch_parser.add_argument("--model", default="gemma2:9b", help="AI model for classification")
+    arch_parser.add_argument("--model", help="The Ollama model that sorts new mail (default: LOCAL_CLASSIFIER_MODEL or gemma2:9b)")
+    arch_parser.add_argument("--categories", help="Only move mail in these categories to Trash, for example: marketing,spam")
     arch_parser.add_argument("--dry-run", action="store_true", help="Simulate without modifying server or writing files")
-    arch_parser.add_argument("--no-delete", action="store_true", help="Do not delete archived emails from mail server")
+    arch_parser.add_argument("--no-delete", action="store_true", help="Only save; leave the mail servers as they are")
 
     # 6. OAuth subcommand
     oauth_parser = subparsers.add_parser("oauth", help="Authorize Microsoft account (Hotmail/Outlook) via OAuth 2.0 Device Flow")
@@ -170,8 +173,8 @@ def main():
     # 7b. Markdown for the mail in the Warehouse
     md_parser = subparsers.add_parser(
         "markdown",
-        help="Add Markdown and JSON to the mail already in the Warehouse, and use them in the silver tables",
-        description="For each MailBoxData/.../msg_X.mbox in the Warehouse, adds msg_X/msg_X.md (the message, without quoted "
+        help="Add attachments, Markdown and JSON to the mail stored before, and use them in the tables",
+        description="For each MailBoxData/.../msg_X.mbox, in the Warehouse or with a local database on this computer, adds msg_X/msg_X.md (the message, without quoted "
                     "replies), msg_X/msg_X.json (its metadata) and a .md for each attachment that can be converted. "
                     "Nothing that is there is changed. Then sets the body in the emails table to the Markdown and fills "
                     "email_attachments. Safe to interrupt and run again.",
@@ -184,6 +187,21 @@ def main():
     md_parser.add_argument("--no-silver", action="store_true", help="Only add the files; leave the tables as they are")
     md_parser.add_argument("--to-folder", type=Path, help="Write the files to this local folder instead, to look at them first. "
                                                           "Nothing on the server changes")
+
+    # 7b2. Search index
+    index_parser = subparsers.add_parser(
+        "index", help="Make stored mail findable by meaning, with the local embedding model",
+        description="Indexes the subject, text and attachments of emails not indexed yet. Safe to interrupt and run again.")
+    index_parser.add_argument("--limit", type=int, help="Stop after this many emails")
+    index_parser.add_argument("--rebuild", action="store_true", help="Also do again the emails indexed with another model")
+
+    # 7b3. Conversations
+    thread_parser = subparsers.add_parser(
+        "threads", help="Put stored mail into conversations",
+        description="New mail joins its conversation when it is saved; this does the same for mail stored before.")
+    thread_parser.add_argument("--all", action="store_true", help="Link all mail again, also what is in a conversation. Older versions "
+                                                                  "joined all mail with the same subject; this takes it apart")
+    thread_parser.add_argument("--dry-run", action="store_true", help="Only say how much would change")
 
     # 7c. Categories
     cat_parser = subparsers.add_parser(
@@ -292,7 +310,12 @@ def main():
     elif args.command == "archive":
         from maildata.config import get_configured_accounts
         from maildata.archiver import run_smart_archival
+        from maildata.mail_store import clean_categories
 
+        try:
+            categories = clean_categories(args.categories)
+        except ValueError as exc:
+            sys.exit(str(exc))
         accounts = get_configured_accounts()
         if not accounts:
             print("No configured email accounts found. Please add credentials in .env or via web interface.")
@@ -308,14 +331,13 @@ def main():
 
         for acc in target_accs:
             print(f"\nArchiving account: {acc.get('name')} ({acc.get('username')})")
-            print("Priority: 1. Spam/Junk -> 2. Sent Messages -> 3. Oldest Inbox")
-            print("Target: Single-Mbox (MailBoxData) + Gemma 2 AI Scan + Server Purge\n")
             res = run_smart_archival(
                 account=acc,
                 delete_from_server=not args.no_delete,
                 dry_run=args.dry_run,
                 max_emails_per_folder=args.limit,
                 model=args.model,
+                categories=categories,
                 progress_callback=progress
             )
             print(f"\n{res.get('message')}")
@@ -347,6 +369,22 @@ def main():
         def progress(proc, tot, msg):
             print(f"\r[{proc:,}/{tot:,}] {msg[:65]:<65}", end="", flush=True)
 
+        from maildata import config
+        if config.DATABASE == "duckdb" and not args.to_folder:
+            from maildata.warehouse_import import find_mailboxes, prepare_local
+
+            found = find_mailboxes(args.account, args.year)[:args.limit]
+            if args.dry_run:
+                print(f"{len(found):,} mailboxes on this computer would be checked.")
+                return
+            if args.no_silver:
+                sys.exit("--no-silver is only for mail in the Warehouse.")
+            res = prepare_local(found, body=True, force=args.force, progress=progress)
+            print(f"\n{res['mailboxes']:,} mailboxes done, {res['already_done']:,} were done before. "
+                  f"{res['attachments']:,} attachments, {res['converted']:,} converted to Markdown.")
+            for path, reason in list(res["errors"].items())[:20]:
+                print(f"  {path}: {reason}")
+            sys.exit(1 if res["errors"] else 0)
         try:
             res = add_markdown(
                 account=args.account, year=args.year, limit=args.limit, dry_run=args.dry_run, force=args.force,
@@ -361,6 +399,25 @@ def main():
             print(f"  {path}: {reason}")
         if res["errors"]:
             sys.exit(1)
+
+    elif args.command == "threads":
+        from contextlib import closing
+        from maildata.db import get_db, init_db
+        from maildata.threading_engine import link_threads
+
+        init_db()
+        with closing(get_db()) as con:
+            res = link_threads(con, everything=args.all, dry_run=args.dry_run)
+        print(f"{res['linked']:,} emails {'would be' if args.dry_run else 'were'} linked to another conversation than before.")
+
+    elif args.command == "index":
+        from maildata.embeddings import index_emails
+
+        try:
+            done = index_emails(args.limit, rebuild=args.rebuild, progress=lambda n, t, m: print(f"\r[{n:,}/{t:,}] {m}", end="", flush=True))
+        except RuntimeError as exc:
+            sys.exit(f"\nStopped: {exc}")
+        print(f"\nIndexed {done:,} emails.")
 
     elif args.command == "categories":
         _categories_command(cat_parser, args)

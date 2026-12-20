@@ -1,0 +1,2 @@
+{% for c in badges %}<a href="{{ url_for('main.emails', category=c) }}" class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 hover:bg-indigo-500/30 shrink-0">{{ category_labels.get(c, c) }}</a>
+{% endfor %}

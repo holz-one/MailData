@@ -12,13 +12,13 @@
         <span>AI Email Classification</span>
       </div>
       <h1 class="text-2xl font-bold text-white flex items-center gap-2">
-        <span>Category Groupings</span>
+        <span>Categories</span>
         <span class="text-xs bg-purple-500/20 text-purple-300 px-2.5 py-0.5 rounded-full font-normal border border-purple-500/30">
-          {{ category_groups|length }} Classes
+          {{ mail_categories|length }} categories
         </span>
       </h1>
       <p class="text-xs text-slate-400 mt-1">
-        Automated classification of 40,000+ emails powered by Gemma 2 (9B) and persistent whitelist rules.
+        Set by your rules and the AI on this computer. An email can be in several categories.
       </p>
     </div>
 
@@ -35,7 +35,7 @@
 
       <button onclick="openAiRescanModal('unprocessed')" class="px-4 py-2 rounded-lg text-xs font-semibold bg-purple-600 hover:bg-purple-500 text-white shadow-md shadow-purple-600/20 transition flex items-center gap-2">
         <i class="fa-solid fa-wand-magic-sparkles"></i>
-        <span>Rescan with Gemma 2 AI</span>
+        <span>Scan for scams</span>
       </button>
     </div>
   </div>
@@ -121,10 +121,10 @@
             <span>Browse Emails</span>
           </a>
 
-          {% if cat.category == 'unclassified' %}
-            <button onclick="openAiRescanModal('unprocessed')" class="px-3 py-1.5 rounded-lg bg-purple-950/60 border border-purple-500/30 text-purple-300 hover:bg-purple-900/50 transition flex items-center gap-1">
+          {% if cat.category == unsorted %}
+            <button onclick="triggerAgentsModal()" class="px-3 py-1.5 rounded-lg bg-purple-950/60 border border-purple-500/30 text-purple-300 hover:bg-purple-900/50 transition flex items-center gap-1">
               <i class="fa-solid fa-wand-magic-sparkles text-purple-400"></i>
-              <span>Classify</span>
+              <span>Sort</span>
             </button>
           {% elif cat.suspicious_count > 0 %}
             <button onclick="openAiRescanModal('suspicious')" class="px-3 py-1.5 rounded-lg bg-rose-950/60 border border-rose-500/30 text-rose-300 hover:bg-rose-900/50 transition flex items-center gap-1" title="Re-scan false positives">

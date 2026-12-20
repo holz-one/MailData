@@ -310,6 +310,12 @@ def locate_mbox_message(email_id: str, mbox_source: str, mbox_obj: mailbox.mbox 
     """
     from pathlib import Path
     from maildata.config import BASE_DIR
+    from maildata.warehouse_import import find_local, read_warehouse_mailbox, warehouse_path
+
+    if warehouse_path(mbox_source):  # one message in a file, here or in the Warehouse
+        file = find_local(mbox_source)
+        data = file.read_bytes() if file else read_warehouse_mailbox(mbox_source)
+        return mailbox.mboxMessage(email.message_from_bytes(data)) if data else None
 
     # 1. First check if mbox_source points directly to a single-email mbox file (e.g. MailBoxData/...)
     direct_candidates = [
@@ -325,12 +331,6 @@ def locate_mbox_message(email_id: str, mbox_source: str, mbox_obj: mailbox.mbox 
                     return single_mbox[0]
             except Exception:
                 pass
-
-    # The local file may have been moved to the DuckLake Warehouse
-    if str(mbox_source).startswith("MailBoxData/") and not (BASE_DIR / mbox_source).exists():
-        from maildata.warehouse_import import read_warehouse_mailbox
-        data = read_warehouse_mailbox(mbox_source)
-        return email.message_from_bytes(data) if data else None
 
     # 2. Legacy monolithic mbox access using index suffix (e.g. source_0, source_1)
     parts = email_id.rsplit("_", 1)

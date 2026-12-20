@@ -42,17 +42,19 @@ MailData is a high-performance local email intelligence, conversational threadin
 * Organized strictly by primary account identity and hierarchical date paths:
   ```text
   MailBoxData/
-  ├── salamcast_AT_gmail_com/
-  │   └── [year]/[month]/[day]/msg_[time]_[hash].mbox
-  ├── newaeon_AT_mac_com/
-  │   └── [year]/[month]/[day]/msg_[time]_[hash].mbox
-  └── binholz_AT_hotmail_com/
-      └── [year]/[month]/[day]/msg_[time]_[hash].mbox
+  └── me@example.com/
+      └── [year]/[month]/[day]/
+          ├── msg_[time]_[hash].mbox     the email, byte for byte
+          └── msg_[time]_[hash]/         its attachments, and all of it as Markdown and JSON
   ```
+* The files are the same on your computer (DuckDB) and in the Warehouse (DuckLake), so moving there is only a copy.
+  Folders of older versions (`me_AT_example_com`) still work; `maildata markdown` moves them to their new place.
 * Safe unlinking: original monolithic files are preserved until individual message extraction and database synchronization are committed.
 
 ### 2. Conversation Threading & Chain Linking Engine
-* Analyzes RFC `Message-ID`, `In-Reply-To`, `References`, and normalized subjects to correlate conversational exchanges into canonical `thread_id` groups.
+* New mail joins its conversation when it is saved: the one of the message it answers (`In-Reply-To`, then `References`), also when that one arrives later.
+* Without those headers, a `Re:` or `Fwd:` joins an earlier email with the same subject, from the half year before, that shares a person with it. Alerts and ads that only have the same subject stay apart.
+* `maildata threads` links mail stored by older versions; `--all` links everything again, and `--dry-run` only says how much would change.
 * Calculates chronological reply depth (`thread_depth`), constructing complete parent-child conversation trees.
 * Provides interactive conversation timelines in the web UI with direct branch navigation between replies.
 
@@ -62,7 +64,8 @@ MailData is a high-performance local email intelligence, conversational threadin
 
 ### 4. Semantic Vector Similarity Search
 * Natural language vector search using DuckDB's native `array_cosine_similarity` on 768-dimensional embeddings.
-* Uses local **[embeddinggemma-2](https://ollama.com/library/embeddinggemma-2)** via Ollama for offline privacy, with fallback to Google's **Gemini API** (`text-embedding-004`).
+* Uses local **[embeddinggemma-2](https://ollama.com/library/embeddinggemma-2)** via Ollama. Google's **Gemini API** is only used if `EMBEDDING_PROVIDER=gemini` asks for it, as it is sent the text of your mail.
+* Attachments that could be converted are searched too. New mail is indexed when it is saved; `maildata index` does the rest, and `--rebuild` moves everything to one model.
 
 ### 5. Multi-Account IMAP Sync & Modern Auth (OAuth 2.0)
 * Live bidirectional IMAP synchronization with SSL and modern security:
@@ -75,11 +78,12 @@ MailData is a high-performance local email intelligence, conversational threadin
 * Thread-safe sequential `JobQueue` ensuring non-blocking background task execution and preventing DuckDB write-lock contention.
 * Real-time progress monitoring via Server-Sent Events (SSE) with a slide-over drawer and navbar pulse badge.
 
-### 7. Live Server Email Browser & Immediate Purge
+### 7. Saving Mail and Emptying the Mail Server
 * Live external IMAP mailbox browser directly in the web UI (`/server-browser`).
 * Dual-row mailbox display distinguishing local on-disk storage (`MailBoxData/...`) from live server mailboxes.
 * Checkbox-based selective and bulk archival into single-mbox files and DuckDB indexing.
-* Immediate server expunge (`STORE \Deleted` + `EXPUNGE`) upon successful archival commit to free up cloud storage immediately.
+* **One way for every button and command** (`maildata/mail_store.py`): mail that is stored already is not stored again. New mail gets its files, Markdown, attachments, categories, conversation and search index.
+* **Move to Trash, never erase.** An email leaves its folder only after the saved copy (in the Warehouse with DuckLake) was read back and is the same message. Starred mail stays, and you can choose which categories may leave. A server without a Trash folder keeps everything.
 * **Reverse Order Sorting:** 1-click toggle to list oldest emails first, prioritizing older messages for review and archival.
 
 ### 8. DuckLake Analytical Lakehouse & Warehouse Storage
@@ -158,14 +162,7 @@ MailData features three autonomous local AI agents operating against your local 
 * **Marketing & Advertising Excluded:** Automatically filters out promotional emails, newsletters, marketing campaigns, and subscription notifications (`marketing_sales`, `newsletters`, `subscriptions`, `spam`), ensuring LLM compute is dedicated exclusively to meaningful interpersonal correspondence.
 
 ### Agent 2: Granular Categorization & Grouping (`CategorizationAgent`)
-* Automatically classifies emails and groupings with strict rules:
-  * **`work` vs. `legal` (Strictly Separated):**
-    * `legal`: Immigration legal counsel (e.g. Mahdilaw), attorneys, court notices, retainer agreements, affidavits, contracts, and NDAs.
-    * `work`: General employment, client projects, corporate scheduling, and AV production (GES, PSAV).
-  * **`banking` vs. `finance` (Strictly Separated):**
-    * `banking`: Retail bank accounts, debit cards, ATM alerts, checking/savings statements (TD, RBC, BMO, CIBC, Scotiabank, Chase).
-    * `finance`: Cryptocurrency/Bitcoin transactions, tax returns (CRA/IRS), accounting audits, stock portfolios, and wealth management.
-  * **Additional Categories:** `personal`, `receipts`, `newsletters`, `marketing_sales`, `subscriptions`, `education`, `security`, and `scam_fraud`.
+* Sorts emails into the 14 [categories](#categories), with your rules first and then the local AI.
 
 ### Agent 3: Comprehensive Threat Hunter (`ThreatHuntingAgent`)
 * Deep security audit scanning `.mbox` files for all threat categories:
@@ -184,7 +181,7 @@ MailData features three autonomous local AI agents operating against your local 
 * **Chronological Prioritization:** Sorts messages numerically ascending by sequence ID so older emails are processed and archived first.
 * **Age-Based Archival Filtering:** Automatically selects and archives messages older than **1, 3, 6, or 12 months**.
 * **Domain & Sender Archival:** Targets high-volume notification domains (e.g. **LinkedIn**, **Uber**, **Amazon**, **Facebook**, **Twitter / X**, **GitHub**).
-* **Immediate Server Purge:** Safely flags (`\Deleted`) and expunges (`EXPUNGE`) archived emails from server mailboxes immediately after successful local commit to reclaim cloud storage space.
+* **Move to Trash:** Once saved and checked, emails are moved to the mail server's Trash. Starred ones stay, and `categories` limits it to the ones you choose.
 * **DuckDB Archival Audit Trail:** Persists complete run statistics and criteria to the `archival_runs` table.
 * **Multi-Surface Control:** Run interactively via the web **Server Email Browser** (`/server-browser`) with background `JobQueue` SSE progress, or headless via CLI (`scripts/run_ai_agents.py --archive`).
 
@@ -242,8 +239,8 @@ maildata warehouse-import                                    # everything
 
 ### Mail as Markdown
 
-Every message in the Warehouse also gets Markdown and JSON, in the folder of its attachments, and the silver
-tables are filled from them:
+Every message also gets Markdown and JSON, in the folder of its attachments, on your computer or in the
+Warehouse, and the tables are filled from them:
 
 ```
 .../2024/03/05/msg_111721_713cb5f1bc.mbox                         the message, byte for byte, as before
@@ -270,7 +267,7 @@ tables are filled from them:
 * **Silver tables:** `emails.body` holds the message's Markdown, and `clean_body` the same without signatures and
   link addresses, for search and the AI agents. `email_attachments` lists every attachment with its Markdown.
 
-New mail gets all of this when it is sent to the Warehouse. For the mail that is there already:
+New mail gets all of this when it is saved. For mail stored before, wherever it is:
 
 ```bash
 maildata markdown --dry-run                              # how many mailboxes are to do
@@ -308,7 +305,7 @@ tables alone, and `--force` converts again what was done before.
   except those for your own accounts: nearly all mail is addressed to one of them.
 * **Then the local AI** (Ollama: `LOCAL_CLASSIFIER_MODEL`, or `gemma2:9b`, with `qwen2.5:7b` if that fails) decides
   every category but `starred_flagged`, from the sender, recipient, subject, the first 2,000 characters of the
-  Markdown, and the attachments' names. A rule's category stays on whatever the AI says. `by_rule` and `by_ai` record
+  Markdown and the attachments' text, and their names. A rule's category stays on whatever the AI says. `by_rule` and `by_ai` record
   which said what, so changing a rule needs no AI.
 * **"Not" rules**, such as `not-work`, stop the AI from turning a category on for mail from an address or domain, or for
   mail you sent to it. Use them for bulk senders, with another rule for where their mail does belong.
@@ -335,7 +332,8 @@ SELECT e.date, e.sender, e.subject FROM emails e JOIN email_categories c ON c.em
 WHERE c.receipts AND NOT c.scams ORDER BY e.date DESC;
 ```
 
-The older single `category` column and its agent are still there; the web app's category pages use it for now.
+The app's category pages, filters and tags use these. New mail gets the rules' categories at once, and the AI's when the
+archiving is done. The older single `category` column is still filled, and your own tags are kept in it.
 
 ---
 
@@ -376,14 +374,18 @@ databases/
 └── private_auth.db       # Local authentication & token store
 ```
 
-### Main Tables in `databases/emails.duckdb`:
+### Main Tables
+
+The tables are the same in DuckDB and DuckLake: the same columns, in the same order and of the same types
+(`TABLES` in `maildata/db.py`). An older database gets the columns it lacks when the app starts.
+
 * **`emails`**: Columnar email records:
   * `id VARCHAR PRIMARY KEY`
   * `mbox_source VARCHAR` (Points to single `.mbox` in `MailBoxData/`)
   * `date VARCHAR`, `sender VARCHAR`, `recipient VARCHAR`, `subject VARCHAR`
   * `body VARCHAR` (Raw text)
   * `clean_body VARCHAR` (Stripped of repeated reply quotes and signatures)
-  * `message_id VARCHAR`, `in_reply_to VARCHAR`, `thread_id VARCHAR`, `thread_depth INTEGER`
+  * `message_id VARCHAR`, `in_reply_to VARCHAR`, `thread_id VARCHAR`, `thread_depth INTEGER`, `reference_ids VARCHAR[]`
   * `btc_wallets VARCHAR[]` (Cryptographically verified addresses: Base58Check / Bech32 / EVM)
   * `category VARCHAR`, `is_archived BOOLEAN`, `is_suspicious BOOLEAN`
   * `scam_type VARCHAR`, `scam_confidence FLOAT`, `scam_analysis VARCHAR`
@@ -397,7 +399,7 @@ databases/
   * `indicators VARCHAR[]`, `summary VARCHAR`, `scanned_at TIMESTAMP`
 * **`email_embeddings`**: High-dimensional vector store:
   * `email_id VARCHAR REFERENCES emails(id)`
-  * `embedding FLOAT[768]` (Native array vector for cosine similarity)
+  * `embedding FLOAT[]` (768 numbers; only vectors of the same model are compared)
   * `model VARCHAR`
 * **`email_whitelist`**: Persistent sender shield:
   * `id VARCHAR PRIMARY KEY`, `pattern VARCHAR`, `type VARCHAR`, `category VARCHAR`, `notes VARCHAR`
@@ -464,7 +466,7 @@ OLLAMA_HOST=http://localhost:11434
 LOCAL_EMBEDDING_MODEL=embeddinggemma-2
 LOCAL_CLASSIFIER_MODEL=gemma2:9b
 
-# Optional: Cloud Gemini API Key for Fallback Embeddings
+# Optional: Gemini API key. Only used with EMBEDDING_PROVIDER=gemini, as it sends the text of your mail to Google
 GEMINI_API_KEY=your_gemini_api_key
 
 # Web Server
@@ -544,12 +546,12 @@ The **Server Email Browser** provides a zero-latency, direct IMAP interface for 
 * **Account Switcher:** Seamlessly toggle between configured accounts (iCloud, Hotmail, Gmail) with automatic live reconnect.
 * **Live Folder Tabs:** View messages by server folder (`INBOX`, `Junk`, `Sent`, `Archive`, `Drafts`, etc.) with message count badges and unread indicator dots.
 * **Reverse Order Sorting (Oldest First):**
-  * **Toolbar Toggle Button:** 1-click **`Reverse Order (Oldest First)`** toggle in the top action bar to prioritize older emails so they can be archived and purged first.
+  * **Toolbar Toggle Button:** 1-click **`Reverse Order (Oldest First)`** toggle in the top action bar to prioritize older emails so they can be saved first.
   * **Clickable Date Header:** Sort toggle on the **Date** column header with directional indicators (`Date (Oldest)` $\uparrow$ vs `Date (Newest)` $\downarrow$).
   * **Persistent Sort State:** Order parameter (`order=asc` / `order=desc`) is preserved across folder switching, subject search, domain filtering, age selection, and pagination.
 * **Selective Checkboxes & Sticky Bulk Bar:**
   * Individual checkbox per email plus a master "Select All" toggle in the table header.
-  * Floating action bar displays dynamic selection count (`Selected: N emails`) and confirmation indicator (`Purge from server right away`).
+  * Floating action bar displays dynamic selection count (`Selected: N emails`) and the choice to move them to Trash once saved.
 * **Quick Domain Presets:** 1-click filter badges to immediately isolate high-volume notifications:
   * **LinkedIn** (`linkedin.com`)
   * **Uber** (`uber.com`)
@@ -558,8 +560,8 @@ The **Server Email Browser** provides a zero-latency, direct IMAP interface for 
   * **Twitter / X** (`x.com`)
   * **GitHub** (`github.com`)
 * **Age Filtering:** Quick dropdown to filter emails older than **1, 3, 6, or 12 months**.
-* **Immediate Server Purge:** Archived emails are immediately expunged from the remote IMAP mailbox (`STORE \Deleted` + `EXPUNGE`) right after successful local single-mbox writing and DuckDB indexing (`is_archived = True`), preventing duplicate downloads and instantly reclaiming cloud quota.
-* **Automatic List Refresh:** The view automatically reloads 700–800ms after archival, ensuring the displayed list always reflects the true remaining messages on the server.
+* **Save & Move to Trash:** Saved emails are moved to the mail server's Trash after their copy is checked. Starred ones stay. Untick it to only save.
+* **Automatic List Refresh:** The list reloads a few seconds after a job is done.
 * **Autonomous Archival Agent Modal:** Launch the background **Archival Agent** directly from the UI with age thresholds, domain filters, dry-run previews, and real-time SSE progress monitoring in the slide-over job drawer.
 
 ---
@@ -576,12 +578,13 @@ The **Server Email Browser** provides a zero-latency, direct IMAP interface for 
   * **Checkbox Selection:** Select individual emails or "Select All" for bulk archival.
   * **Quick Domain Filters:** 1-click filters for `linkedin.com`, `uber.com`, `amazon.com`, `facebookmail.com`, `x.com`, etc.
   * **Age Filtering:** Filter messages older than 1, 3, 6, or 12 months.
-  * **Interactive Archiving & Immediate Purge:** Ingest selected emails into single-mbox format, record to DuckDB with `is_archived = True`, and purge immediately from the remote server with automatic list refresh.
+  * **Save & Move to Trash:** Save the selected emails, and move them to the mail server's Trash if you want.
   * **Archival Agent Modal:** Launch the background Archival Agent with custom filters and real-time job drawer progress.
 * **Emails Browser (`/emails`):** Wide-layout table with natural text wrapping and zero scrollbars. Features:
   * Checkbox column with master "Select All" header toggle and floating batch selection toolbar.
   * **Archive to DuckLake:** 1-click batch archival of selected emails directly to the remote DuckLake Lakehouse with optional raw `.mbox` upload and local file deletion. Messages that are already archived are skipped, even if their category has changed since, so archiving twice doesn't repeat them.
-  * Filter by Category (`work`, `legal`, `banking`, `finance`, etc.), Search query, Date, Mailbox, or Crypto Wallets.
+  * **Conversations:** one row for each conversation, with the number of emails in it.
+  * Filter by Category, Search query, Date, Mailbox, or Crypto Wallets.
   * Status tabs for All vs. Threats.
   * **View Button (`<i class="fa-regular fa-envelope-open"></i> View`):** Opens full message viewer.
   * **Info Button (`<i class="fa-solid fa-circle-info"></i>`):** Opens full RFC 2822 header and mbox metadata popup modal.
@@ -658,7 +661,7 @@ python scripts/run_ai_agents.py --all --continuous --interval 300
 | :--- | :--- | :--- |
 | `--all` | Runs primary local AI agents (threats, categorizer) on `./MailBoxData` without a limit (threads/insights excluded by default) | `False` |
 | `--threats` | Executes Threat Hunting Agent (scans mbox files with OCR) | `False` |
-| `--categorize` | Executes Categorization Agent (`work`/`legal` & `banking`/`finance`) | `False` |
+| `--categorize` | Sorts emails into the categories | `False` |
 | `--threads` | Executes Thread Insights & Summarizer Agent (excludes marketing, promotional, and subscription emails) | `False` |
 | `--archive` | Executes Archival Agent (Bulk, Age, or Domain/Email) | `False` |
 | `--months <int>` | Filter messages older than 1, 3, 6, or 12 months | `None` |
@@ -666,7 +669,7 @@ python scripts/run_ai_agents.py --all --continuous --interval 300
 | `--folders <list>` | Comma-separated server folders to scan (`INBOX,Junk,Archive`) | `None` |
 | `--account <str>` | Target account ID to archive (`all` for all accounts) | `all` |
 | `--dry-run` | Preview match counts without downloading or deleting | `False` |
-| `--no-delete-server` | Prevent purging messages from mail server after archival | `False` |
+| `--no-delete-server` | Only save; move nothing to the mail server's Trash | `False` |
 | `--limit <int>` | Maximum items to process per agent (default: no limit for `--all`, 50 for individual agents; 0 for unlimited) | `None` / `50` |
 | `--model <str>` | Preferred local Ollama model | `gemma2:9b` |
 | `--fallback-model <str>` | Secondary Ollama model if preferred is unavailable | `qwen2.5:7b` |
@@ -693,7 +696,7 @@ maildata ai-rescan --mode suspicious --limit 50
 # Authorize Microsoft / Hotmail account via OAuth 2.0 Device Flow
 maildata oauth
 
-# Priority Smart Archival to single-mbox with AI scan & server purge
+# Save mail, then move it to the mail server's Trash; --no-delete only saves, --categories marketing,spam limits what is moved
 maildata archive --account hotmail_binholz_hotmail_com --limit 25
 
 # Ingest mbox archives into PostgreSQL

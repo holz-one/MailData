@@ -27,10 +27,10 @@
         <span class="text-xs bg-sky-950/60 border border-sky-500/30 text-sky-300 px-2.5 py-1 rounded-lg flex items-center gap-1.5 font-mono">
           <i class="fa-solid fa-calendar text-[11px] text-sky-400"></i>
           <span>{{ year }}{% if month %}-{{ month }}{% endif %}{% if day %}-{{ day }}{% endif %}</span>
-          <a href="{{ url_for('main.emails', search=search, source=source, category=category, status=status) }}" class="text-sky-400 hover:text-white ml-1">&times;</a>
+          <a href="{{ url_for('main.emails', thread=thread, view=view, search=search, source=source, category=category, status=status) }}" class="text-sky-400 hover:text-white ml-1">&times;</a>
         </span>
         {% endif %}
-        {% if search or source or category or has_wallets or status != 'all' or year %}
+        {% if search or source or category or has_wallets or status != 'all' or year or thread or view %}
         <a href="{{ url_for('main.emails') }}" class="text-xs text-indigo-400 hover:text-indigo-300 font-medium self-start md:self-auto flex items-center gap-1">
           <i class="fa-solid fa-filter-circle-xmark"></i>
           <span>Reset Filters</span>
@@ -45,7 +45,7 @@
 
     <!-- Status Tabs (All vs Scams & Threats) -->
     <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800/80">
-      <a href="{{ url_for('main.emails', status='all', search=search, source=source, category=category, has_wallets='1' if has_wallets else '') }}" 
+      <a href="{{ url_for('main.emails', thread=thread, view=view, status='all', search=search, source=source, category=category, has_wallets='1' if has_wallets else '') }}" 
          class="px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5 {% if status == 'all' or not status %}bg-indigo-600 text-white shadow-sm{% else %}bg-slate-950 hover:bg-slate-800 text-slate-300 border border-slate-800{% endif %}">
         <i class="fa-solid fa-layer-group text-[11px]"></i>
         <span>All Messages</span>
@@ -54,7 +54,7 @@
         </span>
       </a>
 
-      <a href="{{ url_for('main.emails', status='scam', search=search, source=source, category=category, has_wallets='1' if has_wallets else '') }}" 
+      <a href="{{ url_for('main.emails', thread=thread, view=view, status='scam', search=search, source=source, category=category, has_wallets='1' if has_wallets else '') }}" 
          class="px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5 {% if status == 'scam' or status == 'suspicious' %}bg-rose-600 text-white shadow-sm{% else %}bg-slate-950 hover:bg-slate-800 text-rose-300 border border-rose-900/60{% endif %}">
         <i class="fa-solid fa-shield-virus text-[11px] text-rose-300"></i>
         <span>Scams & Threats</span>
@@ -94,17 +94,20 @@
 
       <!-- Category Filter -->
       <div>
-        <label class="block text-[11px] font-medium text-slate-400 mb-1">Category Tag</label>
+        <label class="block text-[11px] font-medium text-slate-400 mb-1">Category</label>
         <select name="category" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500">
           <option value="">All Categories</option>
-          {% for cat in categories %}
-            <option value="{{ cat }}" {% if category == cat %}selected{% endif %}>{{ cat }}</option>
-          {% endfor %}
+          {% include "_category_options.html" %}
         </select>
       </div>
 
       <!-- Crypto Wallets Toggle & Submit Button -->
-      <div class="flex items-center gap-3 sm:pt-4 sm:col-span-2 lg:col-span-1">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-2 sm:pt-4 sm:col-span-2 lg:col-span-1">
+        {% if thread %}<input type="hidden" name="thread" value="{{ thread }}">{% endif %}
+        <label class="inline-flex items-center cursor-pointer" title="One row for each conversation">
+          <input type="checkbox" name="view" value="conversations" {% if view %}checked{% endif %} class="rounded bg-slate-950 border-slate-700 text-indigo-600 focus:ring-0">
+          <span class="ml-1.5 text-xs font-medium text-violet-300 flex items-center gap-1"><i class="fa-solid fa-comments"></i> Conversations</span>
+        </label>
         <label class="inline-flex items-center cursor-pointer">
           <input type="checkbox" name="has_wallets" value="1" {% if has_wallets %}checked{% endif %} class="rounded bg-slate-950 border-slate-700 text-indigo-600 focus:ring-0">
           <span class="ml-1.5 text-xs font-medium text-amber-300 flex items-center gap-1">
@@ -178,24 +181,17 @@
                           aria-label="View Metadata">
                     <i class="fa-solid fa-circle-info text-xs"></i>
                   </button>
-                  {% if em.thread_depth and em.thread_depth > 0 %}
-                    <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-violet-500/20 text-violet-300 border border-violet-500/30 shrink-0" title="Reply in conversation thread (level {{ em.thread_depth }})">
-                      <i class="fa-solid fa-reply text-[8px]"></i> Reply
-                    </span>
-                  {% elif em.thread_id %}
-                    <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700 shrink-0" title="Conversation thread root">
-                      <i class="fa-solid fa-comments text-[8px]"></i> Thread
-                    </span>
+                  {% if em.thread_count > 1 %}
+                    <a href="{{ url_for('main.emails', thread=em.thread_id) }}" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-violet-500/20 text-violet-300 border border-violet-500/30 hover:bg-violet-500/30 shrink-0" title="Show all emails of this conversation">
+                      <i class="fa-solid {{ 'fa-reply' if em.thread_depth else 'fa-comments' }} text-[8px]"></i> {{ em.thread_count }} in conversation
+                    </a>
                   {% endif %}
                   {% if em.is_suspicious %}
                     <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30 shrink-0">
                       <i class="fa-solid fa-triangle-exclamation text-[9px]"></i> {{ em.scam_type or 'Suspicious' }}
                     </span>
-                  {% elif em.category %}
-                    <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 shrink-0">
-                      {{ em.category }}
-                    </span>
                   {% endif %}
+                  {% with badges = em.categories or ([em.category] if em.category else []) %}{% include "_category_badges.html" %}{% endwith %}
                   {% if em.btc_wallets and em.btc_wallets|length > 0 %}
                     <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30 shrink-0">
                       <i class="fa-brands fa-bitcoin mr-1"></i> {{ em.btc_wallets|length }} Crypto Wallet(s)
@@ -258,14 +254,14 @@
       </div>
       <div class="flex items-center space-x-2">
         {% if page > 1 %}
-        <a href="{{ url_for('main.emails', page=page-1, per_page=per_page, status=status, search=search, source=source, category=category, has_wallets='1' if has_wallets else '') }}" 
+        <a href="{{ url_for('main.emails', thread=thread, view=view, year=year, month=month, day=day, page=page-1, per_page=per_page, status=status, search=search, source=source, category=category, has_wallets='1' if has_wallets else '') }}" 
            class="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-white rounded font-medium transition">
           &larr; Previous
         </a>
         {% endif %}
         
         {% if page < total_pages %}
-        <a href="{{ url_for('main.emails', page=page+1, per_page=per_page, status=status, search=search, source=source, category=category, has_wallets='1' if has_wallets else '') }}" 
+        <a href="{{ url_for('main.emails', thread=thread, view=view, year=year, month=month, day=day, page=page+1, per_page=per_page, status=status, search=search, source=source, category=category, has_wallets='1' if has_wallets else '') }}" 
            class="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-white rounded font-medium transition">
           Next &rarr;
         </a>

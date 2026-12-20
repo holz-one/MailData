@@ -55,9 +55,7 @@
       <!-- Category Filter -->
       <select name="category" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500">
         <option value="">All Categories</option>
-        {% for cat in categories %}
-          <option value="{{ cat }}" {% if category == cat %}selected{% endif %}>{{ cat|replace('_', ' ')|title }}</option>
-        {% endfor %}
+        {% include "_category_options.html" %}
       </select>
 
       <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-medium text-white transition flex items-center gap-1.5">
@@ -119,23 +117,16 @@
               <!-- Category Badge & Inline Quick Tag -->
               <td class="px-4 py-3.5">
                 <div class="flex items-center gap-2">
-                  <span id="tag-badge-{{ loop.index }}" class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium 
-                    {% if item.dominant_category == 'marketing_sales' %}bg-amber-500/15 text-amber-300 border border-amber-500/30
-                    {% elif item.dominant_category == 'subscriptions' %}bg-purple-500/15 text-purple-300 border border-purple-500/30
-                    {% elif item.dominant_category == 'work' %}bg-blue-500/15 text-blue-300 border border-blue-500/30
-                    {% elif item.dominant_category == 'personal' %}bg-emerald-500/15 text-emerald-300 border border-emerald-500/30
-                    {% elif item.dominant_category == 'scam_phishing' %}bg-rose-500/15 text-rose-300 border border-rose-500/30
-                    {% elif item.dominant_category %}bg-indigo-500/15 text-indigo-300 border border-indigo-500/30
-                    {% else %}bg-slate-800 text-slate-400 border border-slate-700{% endif %}">
-                    {{ item.dominant_category or 'Untagged' }}
+                  <span id="tag-badge-{{ loop.index }}" class="flex flex-wrap gap-1">
+                    {% with badges = item.categories or ([item.dominant_category] if item.dominant_category else []) %}{% include "_category_badges.html" %}{% endwith %}
                   </span>
 
                   <!-- Quick Tag Select with Dynamic + Custom Option -->
                   <select onchange='handleTagSelect({{ tab[:-1]|tojson }}, {{ target_val|tojson }}, this, "tag-badge-{{ loop.index }}", "archive-btn-{{ loop.index }}")'
                           class="tag-select-box bg-slate-950 border border-slate-700/80 rounded px-1.5 py-0.5 text-[11px] text-slate-400 hover:text-white focus:outline-none focus:border-sky-500">
-                    <option value="" disabled selected>Tag as...</option>
-                    {% for cat in categories %}
-                      <option value="{{ cat }}">{{ cat|replace('_', ' ')|title }}</option>
+                    <option value="" disabled selected>Put in...</option>
+                    {% for name, label in mail_categories if name != 'starred_flagged' %}
+                      <option value="{{ name }}">{{ label }}</option>
                     {% endfor %}
                     <option value="__custom__" class="font-bold text-sky-400">+ New Tag on the fly...</option>
                   </select>
@@ -155,11 +146,11 @@
               <!-- Action: Archive Button -->
               <td class="px-6 py-3.5 text-right">
                 <button id="archive-btn-{{ loop.index }}"
-                        data-current-tag="{{ item.dominant_category or '' }}"
+                        data-current-tag="{{ (item.categories or [''])[0] }}"
                         onclick='openArchiveModal({{ tab[:-1]|tojson }}, {{ target_val|tojson }}, {{ item.total_emails }}, this.getAttribute("data-current-tag"))' 
                         class="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-slate-800 hover:bg-sky-600 hover:text-white text-xs font-medium text-slate-300 border border-slate-700 hover:border-transparent transition">
                   <i class="fa-solid fa-box-archive text-[10px]"></i>
-                  <span>Archive to Mbox</span>
+                  <span>Save...</span>
                 </button>
               </td>
             </tr>
@@ -204,7 +195,7 @@
     <div class="flex items-center justify-between border-b border-slate-800 pb-3">
       <div class="flex items-center gap-2 text-white font-semibold">
         <i class="fa-solid fa-box-archive text-sky-400"></i>
-        <span>Archive Emails to Mbox</span>
+        <span>{{ save_label }}</span>
       </div>
       <button onclick="closeArchiveModal()" class="text-slate-400 hover:text-white">&times;</button>
     </div>
@@ -212,7 +203,7 @@
     <!-- State 1: Configuration Form -->
     <div id="modal-config-state" class="space-y-3 text-xs text-slate-300">
       <p>
-        Archive all emails on your mail servers from exactly:
+        Saves all emails on your mail servers from exactly:
       </p>
       <div class="bg-slate-950 border border-slate-800 p-3 rounded-lg font-mono text-sm text-sky-300 break-all" id="modal-target-display">
         target@example.com
@@ -222,10 +213,11 @@
       </p>
 
       <div>
-        <label class="block text-slate-300 font-medium mb-1">Archival Category & Tag:</label>
+        <label class="block text-slate-300 font-medium mb-1">Also put new emails in:</label>
         <select id="modal-category" onchange="checkModalCustomTag(this)" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
-          {% for cat in categories %}
-            <option value="{{ cat }}" {% if cat == 'marketing_sales' %}selected{% endif %}>{{ cat|replace('_', ' ')|title }} ({{ cat }})</option>
+          <option value="" selected>Only what the rules and the AI decide</option>
+          {% for name, label in mail_categories if name != 'starred_flagged' %}
+            <option value="{{ name }}">{{ label }}</option>
           {% endfor %}
           <option value="__modal_custom__" class="font-bold text-sky-400">+ Add New Tag on the fly...</option>
         </select>
@@ -234,19 +226,19 @@
       <!-- Delete from Server Checkbox -->
       <div class="pt-2">
         <label class="flex items-center gap-2 cursor-pointer bg-slate-950 p-2.5 rounded-lg border border-slate-800 hover:border-slate-700 transition">
-          <input type="checkbox" id="modal-delete-server" checked class="rounded bg-slate-900 border-slate-700 text-sky-600 focus:ring-0">
+          <input type="checkbox" id="modal-delete-server" checked onchange="setArchiveLabel()" class="rounded bg-slate-900 border-slate-700 text-sky-600 focus:ring-0">
           <span class="text-slate-200 font-medium flex items-center gap-1.5">
             <i class="fa-solid fa-cloud-arrow-down text-sky-400 text-xs"></i>
-            <span>Remove from mail server once saved</span>
+            <span>Move to the mail server's Trash once saved</span>
           </span>
         </label>
         <p class="text-[10px] text-slate-500 mt-1 pl-1">
-          Each message is removed only after a complete copy is confirmed in MailData.
+          Only after the saved copy is read back and is complete. Starred emails stay. Nothing is erased: your mail provider empties Trash itself.
         </p>
       </div>
 
       <p class="text-[11px] text-slate-400 italic">
-        New messages are saved to <code class="text-slate-300">MailBoxData/</code> with the category above. Emails already in MailData keep theirs.
+        Emails that are saved already are not saved twice.
       </p>
 
       <div class="flex items-center justify-end space-x-3 pt-3 border-t border-slate-800">
@@ -255,7 +247,7 @@
         </button>
         <button id="modal-submit-btn" onclick="executeArchive()" class="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white transition flex items-center gap-2 shadow-sm">
           <i class="fa-solid fa-download"></i>
-          <span>Archive & Purge</span>
+          <span id="modal-submit-label">Save &amp; Move to Trash</span>
         </button>
       </div>
     </div>
@@ -408,21 +400,28 @@ function openArchiveModal(type, target, count, defaultCategory) {
   
   const submitBtn = document.getElementById('modal-submit-btn');
   submitBtn.disabled = false;
-  submitBtn.innerHTML = '<i class="fa-solid fa-download"></i> <span>Archive & Purge</span>';
+  setArchiveLabel();
 
   // Pre-select the existing tag set for this sender/domain
   const catSelect = document.getElementById('modal-category');
   if (defaultCategory && defaultCategory.trim() && defaultCategory !== 'Untagged') {
     const cleanTag = defaultCategory.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_');
-    addTagToAllDropdowns(cleanTag);
     catSelect.value = cleanTag;
+    if (catSelect.selectedIndex < 0) catSelect.value = '';
   } else {
-    catSelect.value = 'marketing_sales';
+    catSelect.value = '';
   }
 
   const modal = document.getElementById('archive-modal');
   modal.classList.remove('hidden');
   modal.classList.add('flex');
+}
+
+function setArchiveLabel() {
+  const label = document.getElementById('modal-delete-server').checked ? 'Save & Move to Trash' : {{ save_label|tojson }};
+  const btn = document.getElementById('modal-submit-btn');
+  btn.innerHTML = '<i class="fa-solid fa-download"></i> <span></span>';
+  btn.querySelector('span').textContent = label;
 }
 
 function closeArchiveModal() {
@@ -464,12 +463,12 @@ async function executeArchive() {
     } else {
       alert("Archive failed: " + data.message);
       btn.disabled = false;
-      btn.innerHTML = '<i class="fa-solid fa-download"></i> <span>Archive & Purge</span>';
+      setArchiveLabel();
     }
   } catch (err) {
     alert("Request error: " + err.message);
     btn.disabled = false;
-    btn.innerHTML = '<i class="fa-solid fa-download"></i> <span>Archive & Purge</span>';
+    setArchiveLabel();
   }
 }
 

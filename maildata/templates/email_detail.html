@@ -64,13 +64,11 @@
 
         <!-- Badges -->
         <div class="flex flex-wrap gap-2">
-          {% if email.category %}
-            <span class="px-2.5 py-1 rounded-md text-xs font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-              {{ email.category }}
-            </span>
+          {% if email.categories or email.category %}
+            {% with badges = email.categories or [email.category] %}{% include "_category_badges.html" %}{% endwith %}
           {% else %}
             <span class="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-800 text-slate-400">
-              Unclassified
+              {{ category_labels[unsorted] }}
             </span>
           {% endif %}
         </div>
@@ -136,6 +134,18 @@
             </div>
           {% endfor %}
         </div>
+      </div>
+      {% endif %}
+
+      <!-- The attachments' text, as the AI tools and the search see it -->
+      {% if attachment_texts %}
+      <div class="mt-3 space-y-2">
+        {% for att in attachment_texts %}
+        <details class="bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs">
+          <summary class="cursor-pointer text-sky-300 font-medium"><i class="fa-solid fa-file-lines mr-1"></i>Text of {{ att.name }}</summary>
+          <pre class="mt-2 max-h-96 overflow-auto whitespace-pre-wrap break-words text-slate-300 font-mono text-[11px]">{{ att.markdown[:50000] }}</pre>
+        </details>
+        {% endfor %}
       </div>
       {% endif %}
 
@@ -333,7 +343,7 @@
         <h2 class="font-bold text-sm text-white">Conversation Thread ({{ thread_messages|length }} messages in chain)</h2>
       </div>
       {% if email.thread_id %}
-      <span class="text-[11px] font-mono text-slate-500">Thread: {{ email.thread_id }}</span>
+      <a href="{{ url_for('main.emails', thread=email.thread_id) }}" class="text-[11px] text-indigo-400 hover:text-indigo-300 hover:underline">Show as a list</a>
       {% endif %}
     </div>
 
@@ -401,9 +411,14 @@
               <span class="font-medium text-slate-200">{{ tmsg.subject or '(No subject)' }}</span>
             {% endif %}
           </div>
-          <p class="text-xs text-slate-400 mt-1 line-clamp-2">
-            {{ tmsg.display_body[:200] }}
-          </p>
+          {% if tmsg.id == email.id %}
+          <p class="text-xs text-slate-400 mt-1 line-clamp-2">{{ (tmsg.display_body or '')[:200] }}</p>
+          {% else %}
+          <details class="text-xs text-slate-400 mt-1">
+            <summary class="cursor-pointer truncate">{{ (tmsg.display_body or '')[:200] }}</summary>
+            <div class="mt-2 whitespace-pre-wrap break-words text-slate-300 max-h-96 overflow-auto">{{ (tmsg.display_body or '')[:20000] }}</div>
+          </details>
+          {% endif %}
         </div>
       </div>
       {% endfor %}

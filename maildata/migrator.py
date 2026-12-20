@@ -9,7 +9,6 @@ from typing import Callable, Optional
 
 from maildata.config import BASE_DIR
 from maildata.db import get_db, update_rows, upsert
-from maildata.embeddings import generate_ollama_embeddings
 from maildata.parser import parse_date_iso
 from maildata.scam_detector import analyze_with_ollama, heuristic_scam_score
 
@@ -128,7 +127,11 @@ def resolve_account_folder(recipient: str, sender: str, mbox_source: str, msg=No
     if "salamcast@gmail.com" in rec or "gmail" in s_source or "salamcast" in s_source:
         return "salamcast_AT_gmail_com"
 
-    # 5. Default fallback: user's main personal account
+    # 5. The account it was fetched from
+    if re.fullmatch(r"[^\s@/]+@[^\s@/]+", s_source):
+        return sanitize_folder_name(s_source)
+
+    # 6. Default fallback: user's main personal account
     return "salamcast_AT_gmail_com"
 
 
@@ -190,6 +193,11 @@ def migrate_single_mbox_source(
     MailBoxData/[name_AT_domain]/[year]/[month]/[day]/msg_[hash].mbox
     Generates embeddings, performs fraud/scam detection, updates DuckDB, and removes old file.
     """
+    from maildata.categories import apply_rules_to_new
+    from maildata.mail_store import index_new, message_id_of, reference_ids, same_message
+    from maildata.threading_engine import link_threads
+    from maildata.warehouse_import import local_file, prepare_local, share_new_mail
+
     ensure_mailbox_data_dir()
 
     # Find file on disk
@@ -235,8 +243,8 @@ def migrate_single_mbox_source(
         return {"success": False, "message": f"Could not read mbox {target_file}: {e}"}
 
     processed_updates = []
-    texts_to_embed = []
-    ids_to_embed = []
+    used_messages = set()
+    in_file = len(mbox)
 
     for idx, (email_id, dt_str, sender, recipient, subject, body, wallets, cat) in enumerate(rows):
         # Locate message in mbox by index
@@ -249,6 +257,7 @@ def migrate_single_mbox_source(
         except Exception:
             # Fallback to direct index
             try:
+                msg_idx = idx
                 msg = mbox[idx]
                 raw_bytes = msg.as_bytes()
             except Exception:
@@ -264,10 +273,14 @@ def migrate_single_mbox_source(
         mbox_filename = f"msg_{time_str}_{short_hash}.mbox"
         
         dest_rel_path = Path("MailBoxData") / account_dir_name / year / month / day / mbox_filename
-        dest_abs_path = BASE_DIR / dest_rel_path
 
-        # 3. Write single-email mbox file
+        # 3. Write single-email mbox file, and read it back
+        dest_abs_path = local_file(str(dest_rel_path))
         write_single_email_mbox(dest_abs_path, raw_bytes, sender=sender, date_str=dt_str)
+        if not same_message(dest_abs_path.read_bytes(), raw_bytes):
+            print(f"Not migrated, {dest_abs_path} is not complete")
+            continue
+        used_messages.add(msg_idx)
 
         # 4. Scam & Fraud detection
         is_suspicious = False
@@ -314,12 +327,9 @@ def migrate_single_mbox_source(
             "scam_type": scam_type,
             "scam_confidence": scam_conf,
             "scam_analysis": scam_analysis,
+            "message_id": message_id_of(msg, raw_bytes),
+            "reference_ids": reference_ids(msg),
         })
-
-        if embed_with_ollama:
-            embed_text = f"Subject: {subject or ''}\nFrom: {sender or ''}\n\n{(body or '')[:1500]}"
-            texts_to_embed.append(embed_text)
-            ids_to_embed.append(email_id)
 
         if progress_callback and (idx % 10 == 0 or idx == total_msgs - 1):
             progress_callback(idx + 1, total_msgs, f"Extracted {idx + 1}/{total_msgs} to MailBoxData/{account_dir_name}/{year}/{month}/{day}...")
@@ -327,27 +337,6 @@ def migrate_single_mbox_source(
     # Close mbox handle before deletion
     mbox.close()
     del mbox
-
-    # 5. Batch Embeddings generation
-    if embed_with_ollama and texts_to_embed:
-        if progress_callback:
-            progress_callback(len(processed_updates), total_msgs, f"Generating 768-d vector embeddings ({len(texts_to_embed)})...")
-
-        batch_size = 64
-        con_emb = get_db(read_only=False)
-        try:
-            for b_idx in range(0, len(texts_to_embed), batch_size):
-                b_texts = texts_to_embed[b_idx : b_idx + batch_size]
-                b_ids = ids_to_embed[b_idx : b_idx + batch_size]
-                vectors = generate_ollama_embeddings(b_texts, model="nomic-embed-text")
-                if vectors:
-                    upsert(con_emb, "email_embeddings", [
-                        {"email_id": eid, "embedding": vec, "model": "nomic-embed-text"} for eid, vec in zip(b_ids, vectors)
-                    ])
-        except Exception as emb_err:
-            print(f"Warning: Batch embedding error: {emb_err}")
-        finally:
-            con_emb.close()
 
     # 6. Update DuckDB database records
     if progress_callback:
@@ -365,13 +354,24 @@ def migrate_single_mbox_source(
             "scam_confidence": u["scam_confidence"],
             "scam_analysis": u["scam_analysis"],
             "ai_processed": True,
+            "message_id": u["message_id"],
+            "reference_ids": u["reference_ids"],
         } for u in processed_updates])
+        link_threads(con_write)
+        apply_rules_to_new(con_write, [u["id"] for u in processed_updates])
     finally:
         con_write.close()
 
-    from maildata.warehouse_import import share_new_mail
-
-    shared = share_new_mail([u["new_source"] for u in processed_updates])
+    sources = [u["new_source"] for u in processed_updates]
+    shared = share_new_mail(sources)
+    if not shared:
+        prepare_local(sources)
+    if embed_with_ollama:
+        index_new([u["id"] for u in processed_updates])
+    left = in_file - len(used_messages)
+    if left and remove_old_file:
+        remove_old_file = False
+        shared += f" {target_file.name} was kept: {left} of its messages are not in the database."
 
     # 7. Remove old monolithic mbox file
     if remove_old_file:
@@ -387,7 +387,7 @@ def migrate_single_mbox_source(
         "migrated_count": len(processed_updates),
         "source": mbox_source,
         "removed_file": str(target_file) if remove_old_file else None,
-        "message": f"Successfully migrated {len(processed_updates)} emails into MailBoxData/ and removed {target_file.name}.{shared}"
+        "message": f"Successfully migrated {len(processed_updates)} emails into MailBoxData/{f' and removed {target_file.name}' if remove_old_file else ''}.{shared}"
     }
 
 

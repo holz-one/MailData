@@ -28,7 +28,7 @@ def test_server_browser_page_renders():
             html = resp.get_data(as_text=True)
             assert "job-progress-card" in html
             assert "job-progress-bar-fill" in html
-            assert "Archive &amp; Purge Selected" in html or "Archive & Purge Selected" in html
+            assert "Save &amp; Move to Trash" in html
 
 
 def test_archive_server_messages_enqueues_job(account):
@@ -54,6 +54,8 @@ def test_archive_server_messages_enqueues_job(account):
                 b"Test body text content."
             )
             instance.client.uid.return_value = ("OK", [(b"1 (RFC822)", raw_email)])
+            instance.trash_folder.return_value = "Trash"
+            instance.move_to_trash.side_effect = len
             MockClient.return_value = instance
 
             resp = client.post(
@@ -85,7 +87,7 @@ def test_archive_server_messages_enqueues_job(account):
                     assert job_data.get("status") == "completed"
                     assert job_data.get("progress") == 100
                     assert job_data.get("processed") == 2
-                    assert "Successfully archived 2 email(s)" in job_data.get("current_step")
+                    assert "Saved 1 new email(s); 1 were already stored. Moved 2" in job_data.get("current_step")
                     break
 
             assert completed, "Background archival job did not complete within timeout"

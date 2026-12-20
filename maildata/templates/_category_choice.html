@@ -1,0 +1,12 @@
+{# Which categories may leave the mail server. Use chosenCategories(id) to read it: an empty list means all. #}
+<details id="{{ choice_id }}" class="bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs">
+  <summary class="cursor-pointer text-slate-300 font-medium">Only move these categories to Trash <span class="text-slate-500">(none chosen: all)</span></summary>
+  <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5 mt-2">
+    {% for name, label in mail_categories if name != 'starred_flagged' %}
+    <label class="flex items-center gap-1.5 cursor-pointer text-slate-300">
+      <input type="checkbox" value="{{ name }}" class="rounded bg-slate-900 border-slate-700 text-indigo-600 focus:ring-0"> {{ label }}
+    </label>
+    {% endfor %}
+  </div>
+  <p class="text-[11px] text-slate-500 mt-2">All mail is saved. Mail in other categories, and starred mail, stays on the mail server.</p>
+</details>

@@ -1,9 +1,9 @@
 import email
 import imaplib
+import re
 import ssl
 from datetime import datetime
-from maildata.db import get_db, save_account_record, upsert
-from maildata.parser import parse_email_message, parse_date_iso
+from maildata.db import get_db, save_account_record
 from maildata.config import PROVIDER_PRESETS
 
 
@@ -17,6 +17,8 @@ class IMAPSyncClient:
         self.password = account.get("password", "")
         self.provider = account.get("provider", "custom")
         self.client: imaplib.IMAP4 | imaplib.IMAP4_SSL | None = None
+        self._trash: str | None = None
+        self.new_ids: list[str] = []  # what sync_folder() added
 
     def connect(self) -> tuple[bool, str]:
         """Establishes SSL IMAP connection and logs in via Password or OAuth 2.0 (XOAUTH2)."""
@@ -100,6 +102,64 @@ class IMAPSyncClient:
         if status != "OK" or not found or (found[0] or b"").split() != [uid.encode()]:
             return False
         return self.client.expunge()[0] == "OK"
+
+    def trash_folder(self) -> str:
+        """The server's own Trash folder, or "" if it has none that can be recognised."""
+        if self._trash is None:
+            names, marked = [], ""
+            status, lines = self.client.list()
+            for line in lines if status == "OK" else []:
+                line = line.decode(errors="ignore") if isinstance(line, bytes) else str(line)
+                match = re.match(r'\((.*?)\)\s+(?:"[^"]*"|NIL)\s+"?(.*?)"?$', line)
+                if match:
+                    names.append(match[2])
+                    marked = marked or (match[2] if "\\trash" in match[1].lower().split() else "")
+            likely = [n for want in ("[gmail]/trash", "deleted messages", "deleted items", "deleted", "trash") for n in names if n.lower() == want]
+            self._trash = marked or next(iter(likely), "")
+        return self._trash
+
+    def move_to_trash(self, uids: list[str]) -> int:
+        """
+        Moves messages of the open folder to Trash, and nothing else. Returns how many the server confirmed.
+        Raises if there is no Trash folder: nothing is ever erased instead.
+        """
+        trash = self.trash_folder()
+        if not trash:
+            raise OSError("this mail server has no Trash folder")
+        wanted = ",".join(uids)
+        capabilities = {str(c).upper() for c in self.client.capabilities}
+        if "MOVE" in capabilities:
+            status, _ = self.client.uid("MOVE", wanted, f'"{trash}"')
+            if status != "OK":
+                raise OSError("the server refused to move the messages to Trash")
+        else:
+            if "UIDPLUS" not in capabilities:  # it can only erase everything marked as deleted, also what others marked
+                status, found = self.client.uid("SEARCH", None, "DELETED")
+                if status != "OK" or (found and found[0]):
+                    return 0
+            status, _ = self.client.uid("COPY", wanted, f'"{trash}"')
+            if status != "OK":
+                raise OSError("the server refused to copy the messages to Trash")
+            for uid in uids:
+                self.delete_uid(uid)
+        status, found = self.client.uid("SEARCH", None, "ALL")
+        if status != "OK":
+            return 0
+        left = set((found[0] or b"").decode().split()) if found else set()
+        return sum(1 for uid in uids if uid not in left)
+
+    def message_ids(self, uids: list[str]) -> dict[str, str]:
+        """{uid: Message-ID} of messages in the open folder, without marking them as read."""
+        from maildata.mail_store import clean_id
+
+        found = {}
+        for i in range(0, len(uids), 500):
+            status, data = self.client.uid("FETCH", ",".join(uids[i:i + 500]), "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])")
+            for item in data if status == "OK" else []:
+                uid = re.search(rb"UID (\d+)", item[0]) if isinstance(item, tuple) else None
+                if uid:
+                    found[uid[1].decode()] = clean_id(email.message_from_bytes(item[1] or b"").get("Message-ID"))
+        return found
 
     def disconnect(self) -> None:
         """Logs out. Not close(): that permanently removes every message marked as deleted in the open folder."""
@@ -188,124 +248,39 @@ class IMAPSyncClient:
         return sorted(results, key=sort_key)
 
     def sync_folder(self, folder: str, max_emails: int = 50) -> tuple[int, str]:
-        """
-        Fetches the latest messages from a folder and inserts them into DuckDB.
-        """
-        if not self.client:
-            ok, msg = self.connect()
-            if not ok:
-                return 0, msg
+        """Saves the newest messages of a folder that are not stored yet. Nothing changes on the server."""
+        from maildata import mail_store
 
-        from maildata.warehouse_import import share_new_mail
-
-        stored_files = []
+        totals = mail_store.new_totals()
         try:
-            status, count = self.client.select(f'"{folder}"', readonly=True)
-            if status != "OK":
-                # Try without quotes
-                status, count = self.client.select(folder, readonly=True)
-                if status != "OK":
-                    return 0, f"Could not select folder '{folder}'"
-
-            # Search for messages
-            status, msg_ids = self.client.search(None, "ALL")
-            if status != "OK" or not msg_ids[0]:
+            if not self.client:
+                ok, msg = self.connect()
+                if not ok:
+                    return 0, msg
+            uids = self.open_uids(folder)
+            if uids is None:
+                return 0, f"Could not select folder '{folder}'"
+            if not uids:
                 return 0, f"No messages found in '{folder}'"
+            newest = uids[::-1][:max_emails]
+            mail_store.archive_uids(self, self.account, folder, mail_store.pick(self, folder, newest), totals=totals)
+            shared = mail_store.finish(totals, sort=False)
+            self.new_ids = totals["new_ids"]
 
-            all_ids = msg_ids[0].split()
-            # Fetch newest messages first
-            target_ids = list(reversed(all_ids))[:max_emails]
-
-            con = get_db(read_only=False)
-            inserted_count = 0
-            from maildata.archiver import (
-                resolve_account_folder,
-                resolve_date_path,
-                write_single_email_mbox,
-                MAILBOX_DATA_DIR,
-            )
-            from maildata.threading_engine import clean_email_body
-            import hashlib
-
-            for mid in target_ids:
-                status, data = self.client.fetch(mid, "(FLAGS RFC822)")
-                if status != "OK" or not data:
-                    continue
-
-                raw_bytes = None
-                for response_part in data:
-                    if isinstance(response_part, tuple):
-                        raw_bytes = response_part[1]
-                        break
-
-                if not raw_bytes:
-                    continue
-
-                msg = email.message_from_bytes(raw_bytes)
-                email_id = f"imap_{mid.decode()}"
-                record = parse_email_message(msg, "imap", email_id)
-
-                sender = record.get("sender", "")
-                recipient = record.get("recipient", "")
-                raw_date = record.get("date", "")
-                date_iso = parse_date_iso(raw_date) or raw_date
-                subject = record.get("subject", "(No Subject)")
-                clean_body_res = clean_email_body(record.get("body", ""))
-                clean_body = clean_body_res[0] if isinstance(clean_body_res, tuple) else (clean_body_res or "")
-
-                # Auto-organize directly into single-mbox tree: MailBoxData/[account]/YYYY/MM/DD/
-                acc_folder = resolve_account_folder(recipient, sender, self.username, msg)
-                year, month, day, time_str = resolve_date_path(raw_date)
-                raw_hash = hashlib.sha256(raw_bytes).hexdigest()[:10]
-                mbox_filename = f"msg_{time_str}_{raw_hash}.mbox"
-                dest_path = MAILBOX_DATA_DIR / acc_folder / year / month / day / mbox_filename
-                write_single_email_mbox(dest_path, raw_bytes, sender, raw_date)
-                rel_mbox_path = f"MailBoxData/{acc_folder}/{year}/{month}/{day}/{mbox_filename}"
-                record_id = hashlib.sha256(f"{rel_mbox_path}:{email_id}".encode()).hexdigest()[:32]
-
-                # Insert into DuckDB as archived single-mbox record
-                try:
-                    upsert(con, "emails", [{
-                        "id": record_id,
-                        "mbox_source": rel_mbox_path,
-                        "date": date_iso,
-                        "sender": sender,
-                        "recipient": recipient,
-                        "subject": subject,
-                        "body": record["body"],
-                        "clean_body": clean_body,
-                        "btc_wallets": record["btc_wallets"],
-                        "category": record["category"],
-                        "ai_processed": True,
-                        "is_archived": True,
-                        "is_suspicious": False,
-                        "scam_type": None,
-                        "scam_confidence": 0.0,
-                        "scam_analysis": "",
-                        "message_id": record.get("message_id", ""),
-                        "in_reply_to": record.get("in_reply_to", ""),
-                        "thread_id": record_id,
-                        "thread_depth": 0,
-                    }])
-                    from maildata.categories import fetch_flags, record_state, state_row
-
-                    record_state(con, [state_row(record_id, self.account.get("id") or self.username, folder, fetch_flags(data))])
-                    stored_files.append(rel_mbox_path)
-                    inserted_count += 1
-                except Exception as insert_err:
-                    print(f"Error inserting email {record_id}: {insert_err}")
-
-            con.close()
-            shared = share_new_mail(stored_files)
-
-            # Update account metadata
             self.account["last_synced_at"] = datetime.now()
-            self.account["total_synced"] = self.account.get("total_synced", 0) + inserted_count
+            self.account["total_synced"] = (self.account.get("total_synced") or 0) + totals["saved"]
             self.account["status"] = "synced"
             save_account_record(self.account)
-
-            return inserted_count, f"Successfully synced {inserted_count} messages from {folder}.{shared}"
+            return totals["saved"], f"Synced {folder}: {mail_store.summary_text(totals, False)}{shared}"
         except Exception as e:
-            return 0, f"Sync error: {str(e)}.{share_new_mail(stored_files)}"
+            return 0, f"Sync error: {e}."
         finally:
             self.disconnect()
+
+    def open_uids(self, folder: str) -> list[str] | None:
+        """The UIDs in a folder, oldest first, or None if it can't be opened. It is opened read-only."""
+        for name in (f'"{folder}"', folder):
+            if self.client.select(name, readonly=True)[0] == "OK":
+                status, found = self.client.uid("SEARCH", None, "ALL")
+                return (found[0] or b"").decode().split() if status == "OK" and found else []
+        return None

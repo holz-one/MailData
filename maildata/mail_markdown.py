@@ -37,6 +37,7 @@ from maildata.parser import decode_mime_header
 logger = logging.getLogger("maildata.mail_markdown")
 
 FORMAT = "maildata.message/1"
+NOT_CONVERTED_YET = "not converted yet"
 MAX_MESSAGE_MARKDOWN = 2 * 1024 * 1024
 MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
 MAX_ATTACHMENT_MARKDOWN = 5 * 1024 * 1024
@@ -428,7 +429,7 @@ def mailbox_files(
             "sha256": hashlib.sha256(content).hexdigest(), "markdown": None, "converter": None, "note": None,
         }
         if converter is None:
-            item["note"] = "not converted yet"
+            item["note"] = NOT_CONVERTED_YET
         else:
             result = converter.convert(name, content, content_type)
             item.update(converter=result["converter"], note=result["note"])

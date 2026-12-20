@@ -118,7 +118,7 @@ def test_app_functions(database):
     assert total == 2 and emails[0]["id"] == "2"
     assert db.get_stats()["wallets_count"] == 1
     assert db.tag_emails("domain", "other.org", "Work") == 1
-    assert {c["category"] for c in db.get_category_groups()} == {"work", "unclassified"}
+    assert {c["category"] for c in db.get_category_groups()} == {"work", "uncategorized"}
     assert db.get_senders_summary()[1] == 2 and db.get_domains_summary()[1] == 2
     assert db.get_timeline_days("2024", "3") and db.get_timeline_months("2024") and db.get_timeline_years()
     assert db.get_mailboxes_by_account() and db.get_all_distinct_sources() and db.get_email_status_counts()["total"] == 3
@@ -157,7 +157,7 @@ def test_pages_of_a_search(database, lake):
     if database == "ducklake":
         lake.queries.clear()
         db.get_emails(search="invoice")
-        assert len(lake.queries) == 1  # each one reads every body
+        assert sum("ILIKE" in str(q) for q in lake.queries) == 1  # each one reads every body
 
 
 def test_vector_search(database, monkeypatch):
@@ -165,7 +165,7 @@ def test_vector_search(database, monkeypatch):
     db.upsert(con, "emails", [mail("1"), mail("2")])
     con.close()
     near, far = [1.0] + [0.0] * 767, [0.0] * 767 + [1.0]
-    monkeypatch.setattr(embeddings, "get_embeddings_for_texts", lambda texts: ([near, far][: len(texts)], "model"))
+    monkeypatch.setattr(embeddings, "_embed", lambda texts, model: [near, far][: len(texts)])
     assert embeddings.index_emails_batch() == 2
     assert embeddings.index_emails_batch() == 0
     found = embeddings.vector_search("query")

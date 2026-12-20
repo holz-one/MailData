@@ -23,6 +23,18 @@ def create_app() -> Flask:
     app.register_blueprint(server_browser_bp)
     app.register_blueprint(lakehouse_bp)
 
+    @app.context_processor
+    def mail_words():
+        """What every page can use: the categories, and where mail is saved."""
+        from maildata import categories, config
+
+        return {
+            "mail_categories": [(c, categories.LOOKS[c][0]) for c in categories.CATEGORIES],
+            "category_labels": {c: look[0] for c, look in categories.LOOKS.items()},
+            "unsorted": categories.UNSORTED,
+            "save_label": "Save to Warehouse" if config.DATABASE == "ducklake" else "Save to this computer",
+        }
+
     @app.teardown_appcontext
     def cleanup_resources(exception=None):
         gc.collect()

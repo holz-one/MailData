@@ -20,7 +20,7 @@ class AgentOrchestrator:
     """
     Coordinates and executes MailData's local AI agents:
     1. ThreatHuntingAgent: scans *.mbox files for all threat categories.
-    2. CategorizationAgent: classifies groupings with strict work/legal & banking/finance separation.
+    2. CategorizationAgent: sorts emails into the categories.
     3. ThreadInsightsAgent: summarizes conversation chains and extracts decisions & action items.
     4. ArchivalAgent: archives messages in bulk, older than 1/3/6/12 months, or by domain.
 
@@ -70,7 +70,7 @@ class AgentOrchestrator:
 
             elif ag_name == "categorizer":
                 if progress_callback:
-                    progress_callback(base_pct, 100, "Starting Categorization Agent (Work/Legal & Banking/Finance)...")
+                    progress_callback(base_pct, 100, "Sorting emails into categories...")
                 results["categorizer"] = self.categorizer_agent.run(limit=limit, progress_callback=sub_callback)
 
             elif ag_name == "threads":
