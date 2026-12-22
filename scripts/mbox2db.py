@@ -12,7 +12,7 @@
 # ]
 # ///
 
-"""Old command-line tool, kept for loading .mbox files by hand. Read mbox2db.md before using it."""
+"""Old command-line tool, kept for loading .mbox files by hand. Read docs/12-old-mailbox-loader.md before using it."""
 
 import argparse
 import glob
