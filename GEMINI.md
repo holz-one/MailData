@@ -73,7 +73,8 @@ MailData/
 │   ├── agents/                  # BaseAgent, AgentOrchestrator, ThreatHunting/Categorization/ThreadInsights/Archival
 │   ├── routes/                  # Flask Blueprints: main, search, accounts, server_browser, lakehouse
 │   └── templates/               # Tailwind Jinja2 views extending base.html
-├── scripts/                     # Batch maintenance, run_ai_agents.py & the old mbox2db.py (see mbox2db.md)
+├── scripts/                     # Batch maintenance, run_ai_agents.py & the old mbox2db.py (see docs/12-old-mailbox-loader.md)
+├── docs/                        # Documentation, numbered in reading order; README.md is the short overview
 └── tests/                       # pytest suites (test_ducklake_integration.py, test_server_browser_archive.py)
 ```
 

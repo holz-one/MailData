@@ -64,4 +64,4 @@ Use this checklist whenever MailData undergoes structural changes or when adopti
   # POSIX / Linux symlink for tools reading AGENTS.md or CLAUDE.md
   ln -s GEMINI.md AGENTS.md
   ```
-- [ ] Verify `.gitignore` keeps shared team rules (`GEMINI.md`, `.agents/`, `docs/AGENT_CONFIG_GUIDE.md`) tracked while ignoring machine-specific overrides (`GEMINI.local.md`, `.agents/rules/*.local.md`).
+- [ ] Verify `.gitignore` keeps shared team rules (`GEMINI.md`, `.agents/`, `docs/13-agent-configuration.md`) tracked while ignoring machine-specific overrides (`GEMINI.local.md`, `.agents/rules/*.local.md`).
